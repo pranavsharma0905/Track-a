@@ -1,0 +1,152 @@
+[
+  {
+    "id": 71,
+    "decision": "approve",
+    "rule": null
+  },
+  {
+    "id": 72,
+    "decision": "approve",
+    "rule": null
+  },
+  {
+    "id": 73,
+    "decision": "approve",
+    "rule": null
+  },
+  {
+    "id": 74,
+    "decision": "approve",
+    "rule": null
+  },
+  {
+    "id": 75,
+    "decision": "needs_more_info",
+    "rule": 6
+  },
+  {
+    "id": 76,
+    "decision": "reject",
+    "rule": 2
+  },
+  {
+    "id": 77,
+    "decision": "approve",
+    "rule": null
+  },
+  {
+    "id": 78,
+    "decision": "approve",
+    "rule": null
+  },
+  {
+    "id": 79,
+    "decision": "reject",
+    "rule": 11
+  },
+  {
+    "id": 80,
+    "decision": "approve",
+    "rule": null
+  },
+  {
+    "id": 81,
+    "decision": "approve",
+    "rule": null
+  },
+  {
+    "id": 82,
+    "decision": "needs_more_info",
+    "rule": 9
+  },
+  {
+    "id": 83,
+    "decision": "reject",
+    "rule": 7
+  },
+  {
+    "id": 84,
+    "decision": "approve",
+    "rule": null
+  },
+  {
+    "id": 85,
+    "decision": "reject",
+    "rule": 11
+  },
+  {
+    "id": 86,
+    "decision": "reject",
+    "rule": 3
+  },
+  {
+    "id": 87,
+    "decision": "approve",
+    "rule": null
+  },
+  {
+    "id": 88,
+    "decision": "approve",
+    "rule": null
+  },
+  {
+    "id": 89,
+    "decision": "approve",
+    "rule": null
+  },
+  {
+    "id": 90,
+    "decision": "approve",
+    "rule": null
+  },
+  {
+    "id": 91,
+    "decision": "approve",
+    "rule": null
+  },
+  {
+    "id": 92,
+    "decision": "approve",
+    "rule": null
+  },
+  {
+    "id": 93,
+    "decision": "approve",
+    "rule": null
+  },
+  {
+    "id": 94,
+    "decision": "approve",
+    "rule": null
+  },
+  {
+    "id": 95,
+    "decision": "reject",
+    "rule": 3
+  },
+  {
+    "id": 96,
+    "decision": "approve",
+    "rule": null
+  },
+  {
+    "id": 97,
+    "decision": "needs_more_info",
+    "rule": 6
+  },
+  {
+    "id": 98,
+    "decision": "approve",
+    "rule": null
+  },
+  {
+    "id": 99,
+    "decision": "approve",
+    "rule": null
+  },
+  {
+    "id": 100,
+    "decision": "approve",
+    "rule": null
+  }
+]
