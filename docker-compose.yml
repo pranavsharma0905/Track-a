@@ -1,0 +1,21 @@
+services:
+  db:
+    image: postgres:16
+    container_name: claims_db
+    environment:
+      POSTGRES_USER: claims_user
+      POSTGRES_PASSWORD: claims_pass
+      POSTGRES_DB: claims_db
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+  adminer:
+    image: adminer
+    container_name: claims_adminer
+    ports:
+      - "8080:8080"
+
+volumes:
+  pgdata:
