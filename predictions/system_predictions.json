@@ -1,0 +1,182 @@
+[
+  {
+    "id": 71,
+    "decision": "approve",
+    "rule": null,
+    "reason": "Within all applicable policy limits."
+  },
+  {
+    "id": 72,
+    "decision": "approve",
+    "rule": null,
+    "reason": "Within policy limits. Train class is not stated on the bill."
+  },
+  {
+    "id": 73,
+    "decision": "approve",
+    "rule": null,
+    "reason": "Within all applicable policy limits."
+  },
+  {
+    "id": 74,
+    "decision": "approve",
+    "rule": null,
+    "reason": "Within all applicable policy limits."
+  },
+  {
+    "id": 75,
+    "decision": "needs_more_info",
+    "rule": 6,
+    "reason": "Rule 6 (Prior approval for over-cap hotels): Hotel rate of ₹3075.07 per night is above the L1 cap of ₹2000.00; a prior approval reference is needed."
+  },
+  {
+    "id": 76,
+    "decision": "reject",
+    "rule": 2,
+    "reason": "Rule 2 (No alcohol reimbursement): Bill includes alcohol: Beer."
+  },
+  {
+    "id": 77,
+    "decision": "approve",
+    "rule": null,
+    "reason": "Within policy limits. Train class is not stated on the bill."
+  },
+  {
+    "id": 78,
+    "decision": "approve",
+    "rule": null,
+    "reason": "Within policy limits. Train class is not stated on the bill."
+  },
+  {
+    "id": 79,
+    "decision": "approve",
+    "rule": null,
+    "reason": "Within all applicable policy limits."
+  },
+  {
+    "id": 80,
+    "decision": "approve",
+    "rule": null,
+    "reason": "Within all applicable policy limits."
+  },
+  {
+    "id": 81,
+    "decision": "approve",
+    "rule": null,
+    "reason": "Within all applicable policy limits."
+  },
+  {
+    "id": 82,
+    "decision": "needs_more_info",
+    "rule": 9,
+    "reason": "Rule 9 (GST number required): Bill of ₹1638.41 is above ₹500.00 and has no valid GST number."
+  },
+  {
+    "id": 83,
+    "decision": "reject",
+    "rule": 7,
+    "reason": "Rule 7 (Train class restriction): Train class 1A is above the L1 maximum of SL."
+  },
+  {
+    "id": 84,
+    "decision": "approve",
+    "rule": null,
+    "reason": "Within all applicable policy limits."
+  },
+  {
+    "id": 85,
+    "decision": "approve",
+    "rule": null,
+    "reason": "Within all applicable policy limits."
+  },
+  {
+    "id": 86,
+    "decision": "reject",
+    "rule": 3,
+    "reason": "Rule 3 (Cab time and purpose restriction): Cab at 14:30 is neither after 9 PM nor an airport trip, as L1 requires."
+  },
+  {
+    "id": 87,
+    "decision": "approve",
+    "rule": null,
+    "reason": "Within all applicable policy limits."
+  },
+  {
+    "id": 88,
+    "decision": "approve",
+    "rule": null,
+    "reason": "Within all applicable policy limits."
+  },
+  {
+    "id": 89,
+    "decision": "approve",
+    "rule": null,
+    "reason": "Within policy limits. Train class is not stated on the bill."
+  },
+  {
+    "id": 90,
+    "decision": "approve",
+    "rule": null,
+    "reason": "Within all applicable policy limits."
+  },
+  {
+    "id": 91,
+    "decision": "approve",
+    "rule": null,
+    "reason": "Within all applicable policy limits."
+  },
+  {
+    "id": 92,
+    "decision": "approve",
+    "rule": null,
+    "reason": "Within all applicable policy limits."
+  },
+  {
+    "id": 93,
+    "decision": "approve",
+    "rule": null,
+    "reason": "Within all applicable policy limits."
+  },
+  {
+    "id": 94,
+    "decision": "approve",
+    "rule": null,
+    "reason": "Within all applicable policy limits."
+  },
+  {
+    "id": 95,
+    "decision": "reject",
+    "rule": 3,
+    "reason": "Rule 3 (Cab time and purpose restriction): Cab at 14:30 is neither after 9 PM nor an airport trip, as L2 requires."
+  },
+  {
+    "id": 96,
+    "decision": "approve",
+    "rule": null,
+    "reason": "Within all applicable policy limits."
+  },
+  {
+    "id": 97,
+    "decision": "needs_more_info",
+    "rule": 6,
+    "reason": "Rule 6 (Prior approval for over-cap hotels): Hotel rate of ₹5902.15 per night is above the L1 cap of ₹2000.00; a prior approval reference is needed."
+  },
+  {
+    "id": 98,
+    "decision": "approve",
+    "rule": null,
+    "reason": "Within all applicable policy limits."
+  },
+  {
+    "id": 99,
+    "decision": "approve",
+    "rule": null,
+    "reason": "Within all applicable policy limits."
+  },
+  {
+    "id": 100,
+    "decision": "approve",
+    "rule": null,
+    "reason": "Within all applicable policy limits."
+  }
+]

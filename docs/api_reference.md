@@ -1,0 +1,211 @@
+# API reference
+
+Base URL for local use: `http://localhost:8000`. Interactive docs are at `/docs`. There is no authentication.
+
+| Method | Path | Purpose |
+|---|---|---|
+| POST | [/claims/check](#post-claimscheck) | Check a bill and save the decision |
+| GET | [/claims](#get-claims) | List all saved claims |
+| GET | [/claims/{id}](#get-claimsid) | Get one claim |
+| GET | [/policies](#get-policies) | List the policy rules |
+| GET | [/health](#get-health) | Health check |
+| GET | [/version](#get-version) | Commit and LLM model |
+
+## POST /claims/check
+
+| Field | Type | Notes |
+|---|---|---|
+| `employee_id` | integer | Must exist in `employees` |
+| `bill_text` | string | 1 to 20,000 characters |
+
+The text must contain the vendor, bill number, date, amount and enough detail to tell the category. Include the GST number, trip purpose and travel dates when available, because several rules depend on them.
+
+```bash
+curl -X POST http://localhost:8000/claims/check \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "employee_id": 4,
+    "bill_text": "Bill from Ola Cabs\nDate: 2026-11-30\nAmount: Rs.160.16\nBill No: OLA-2026-0028\nPurpose: Late night release deployment\nTravel dates: 2026-11-30 to 2026-11-30"
+  }'
+```
+
+```json
+{
+  "claim_id": 4,
+  "decision": "approve",
+  "rule_number": null,
+  "reason": "Within all applicable policy limits.",
+  "extracted_fields": {
+    "vendor": "Ola Cabs",
+    "date": "2026-11-30",
+    "amount": "160.16",
+    "category": "cab",
+    "gst_number": null,
+    "bill_number": "OLA-2026-0028",
+    "trip_purpose": "Late night release deployment",
+    "travel_start": "2026-11-30",
+    "travel_end": "2026-11-30",
+    "alcohol_items": [],
+    "trip_time": null,
+    "is_late_night": true,
+    "is_airport_trip": false,
+    "hotel_nights": null,
+    "train_class": null,
+    "approval_reference": null
+  },
+  "daily_total": 160.16
+}
+```
+
+| Response field | Meaning |
+|---|---|
+| `claim_id` | ID of the saved claim. `null` if nothing was saved. |
+| `decision` | `approve`, `reject` or `needs_more_info` |
+| `rule_number` | Rule that decided the claim. `null` for approvals, and when required details are missing or the date is in the future. |
+| `reason` | One-line explanation |
+| `extracted_fields` | What the LLM read. `amount` is a string, to keep it exact. |
+| `daily_total` | This claim plus the employee's approved claims in the same category on the same day. `null` if nothing was saved. |
+
+### Other outcomes
+
+These also return status 200. `extracted_fields` is left out here for brevity.
+
+Rejected under a rule:
+
+```json
+{
+  "claim_id": 3,
+  "decision": "reject",
+  "rule_number": 3,
+  "reason": "Rule 3 (Cab time and purpose restriction): Cab at 14:30 is neither after 9 PM nor an airport trip, as L2 requires.",
+  "daily_total": 549.68
+}
+```
+
+Duplicate:
+
+```json
+{
+  "claim_id": null,
+  "decision": "reject",
+  "rule_number": 11,
+  "reason": "Rule 11 (Duplicate bill rejection): already submitted as claim #79 (same vendor, bill number, date and amount).",
+  "daily_total": null
+}
+```
+
+Required details missing:
+
+```json
+{
+  "claim_id": null,
+  "decision": "needs_more_info",
+  "rule_number": null,
+  "reason": "Could not read from the bill: bill number. The claim was not saved; please resubmit with these details.",
+  "daily_total": null
+}
+```
+
+### Resubmitting a claim
+
+When a saved claim is `needs_more_info`, the same employee can send the bill again with the missing details. The claim keeps its ID and is re-evaluated. Send the **complete** bill text, because it replaces the earlier text. The bill is matched on vendor, bill number, date and amount.
+
+### Errors
+
+Errors have the form `{"detail": "Employee 99 not found."}`. For 422, `detail` is a list of validation problems.
+
+| Status | Cause |
+|---|---|
+| 404 | Unknown employee |
+| 422 | Missing, blank or invalid input |
+| 500 | `policy_rules` is missing a limit |
+| 502 | LLM unavailable, API key rejected, or no usable answer after two attempts |
+| 503 | LLM rate limit reached, or a database error |
+
+## GET /claims
+
+Returns all saved claims, newest first, without pagination.
+
+```bash
+curl http://localhost:8000/claims
+```
+
+```json
+[
+  {
+    "id": 4,
+    "employee_id": 4,
+    "employee_name": "Karthik Nair",
+    "employee_grade": "L1",
+    "vendor": "Ola Cabs",
+    "bill_number": "OLA-2026-0028",
+    "date": "2026-11-30",
+    "amount": 160.16,
+    "category": "cab",
+    "gst_number": null,
+    "trip_purpose": "Late night release deployment",
+    "travel_dates": "2026-11-30 to 2026-11-30",
+    "raw_text": "Bill from Ola Cabs\nDate: 2026-11-30\n...",
+    "created_at": "2026-12-15T06:06:35.580000",
+    "decision": "approve",
+    "rule_number": null,
+    "reason": "Within all applicable policy limits.",
+    "decided_at": "2026-12-15T06:06:35.580000"
+  }
+]
+```
+
+## GET /claims/{id}
+
+Returns one claim in the same format as an item from `GET /claims`.
+
+```bash
+curl http://localhost:8000/claims/4
+```
+
+An unknown ID returns 404: `{"detail": "Claim 9999 not found."}`
+
+## GET /policies
+
+Returns the 12 rules from the database. Limits are `null` for rules without a numeric limit. The response is shortened here.
+
+```bash
+curl http://localhost:8000/policies
+```
+
+```json
+[
+  {
+    "rule_number": 1,
+    "category": "meal",
+    "rule_text": "Meal daily cap per employee",
+    "l1_limit": 500.0,
+    "l2_limit": 800.0,
+    "l3_limit": 1500.0
+  }
+]
+```
+
+## GET /health
+
+Shows that the server is running. It does not check the database or the LLM.
+
+```bash
+curl http://localhost:8000/health
+```
+
+```json
+{"status": "healthy"}
+```
+
+## GET /version
+
+```bash
+curl http://localhost:8000/version
+```
+
+```json
+{"commit": "f7a5b039c54541c4bbfd1eff0afd3d80de583de2", "model": "openai/gpt-oss-120b"}
+```
+
+`commit` comes from the `GIT_SHA` environment variable if set, otherwise from git, otherwise it is `"unknown"`.
