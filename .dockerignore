@@ -1,0 +1,14 @@
+# Only these reach the build. .env and its API key must never be in an image.
+*
+!backend
+!data/claims_history.csv
+!data/employees.json
+!database
+!frontend
+!scripts/load_data.py
+!policy.md
+!requirements.txt
+# Used only to record the commit for GET /version
+!.git
+!.gitignore
+**/__pycache__

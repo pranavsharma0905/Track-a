@@ -204,3 +204,145 @@ The index takes 608 kB; the table takes 4,224 kB.
 Before saving a bill, the application looks for the same bill in any letter case, using `lower(vendor)` and `lower(bill_number)`. The `unique_bill` index stores the original case, so this lookup cannot use it. On the same 50,000 rows it took 0.503 ms and read 155 pages, against 0.031 ms and 4 pages for an exact-case lookup through `unique_bill`.
 
 That is fast enough at this size. With many more bills, an index on `(lower(vendor), lower(bill_number), date, amount)` would help.
+
+## Partitioning claims_history at 50 million rows
+
+This is a design, not something the application uses. At 50,000 rows the index is enough. [database/partitioning_demo.sql](../database/partitioning_demo.sql) demonstrates it on three months of data.
+
+### Design
+
+**Range partitioning by month on `date`.** Claims arrive in date order, reports and caps cover a day or a month, and old data is removed by age. A month matches all three.
+
+Scaling up today's sizes in proportion, 50 million rows would take about:
+
+| | 50,000 rows (measured) | 50 million rows (estimate) | One month of 23 (estimate) |
+|---|---:|---:|---:|
+| Rows | 50,000 | 50,000,000 | 2.2 million |
+| Table | 4.1 MB | 4.1 GB | 180 MB |
+| `(employee_id, date)` index | 0.6 MB | 0.6 GB | 26 MB |
+
+Recent months hold most of the activity, so the partitions and indexes in use fit easily in memory.
+
+| Alternative | Why not |
+|---|---|
+| By day | About 700 partitions for the same data, which slows planning for little gain |
+| By year | Partitions of about 26 million rows, so pruning saves less |
+| By `employee_id` | Monthly reports would read every partition, and old data could not be dropped |
+
+```sql
+CREATE TABLE claims_history_part (
+    id INTEGER NOT NULL,
+    date DATE NOT NULL,
+    -- other columns as in claims_history
+    PRIMARY KEY (id, date)
+) PARTITION BY RANGE (date);
+
+CREATE TABLE claims_history_2026_11 PARTITION OF claims_history_part
+    FOR VALUES FROM ('2026-11-01') TO ('2026-12-01');
+
+CREATE INDEX ON claims_history_part (employee_id, date);
+```
+
+### Running it
+
+- **New months:** a scheduled job creates partitions a few months ahead. An insert fails if its month has no partition.
+- **Old months:** `ALTER TABLE ... DETACH PARTITION ... CONCURRENTLY`, then archive or drop the table.
+- **Moving the existing table:** create the partitioned table, copy one month at a time, then copy the latest rows and swap the names in a short transaction.
+
+### Partition pruning
+
+The demo copies September to November 2026 into three partitions of 2,180, 2,185 and 2,107 rows. To run it:
+
+```bash
+docker exec -i claims_db psql -U claims_user -d claims_db < database/partitioning_demo.sql
+```
+
+It rolls back at the end, so the database is not changed.
+
+```sql
+EXPLAIN (ANALYZE, BUFFERS)
+SELECT category, SUM(amount) FROM claims_history_part
+WHERE date >= '2026-11-01' AND date < '2026-12-01'
+GROUP BY category;
+```
+
+| November report | Partitions read | Pages read | Time |
+|---|---:|---:|---:|
+| Pruning on | 1 | 21 | 1.5 ms |
+| Pruning off | 3 | 33 | 2.0 ms |
+
+**Pruning on.** Only `claims_history_2026_11` appears in the plan. The other two partitions are never opened.
+
+```
+ HashAggregate  (cost=63.14..63.20 rows=5 width=37) (actual time=1.503..1.506 rows=5 loops=1)
+   Group Key: claims_history_part.category
+   Batches: 1  Memory Usage: 24kB
+   Buffers: shared hit=21
+   ->  Seq Scan on claims_history_2026_11 claims_history_part  (cost=0.00..52.61 rows=2107 width=11) (actual time=0.008..0.637 rows=2107 loops=1)
+         Filter: ((date >= '2026-11-01'::date) AND (date < '2026-12-01'::date))
+         Buffers: shared hit=21
+ Planning:
+   Buffers: shared hit=61
+ Planning Time: 0.272 ms
+ Execution Time: 1.524 ms
+```
+
+**Pruning off** (`SET enable_partition_pruning = off`). All three partitions are read, and September and October return no rows.
+
+```
+ HashAggregate  (cost=181.92..181.99 rows=5 width=37) (actual time=1.931..1.935 rows=5 loops=1)
+   Group Key: claims_history_part.category
+   Batches: 1  Memory Usage: 24kB
+   Buffers: shared hit=33
+   ->  Append  (cost=0.28..171.38 rows=2109 width=11) (actual time=0.096..1.038 rows=2107 loops=1)
+         Buffers: shared hit=33
+         ->  Index Scan using claims_history_2026_09_employee_id_date_idx on claims_history_2026_09 claims_history_part_1  (cost=0.28..54.09 rows=1 width=11) (actual time=0.044..0.044 rows=0 loops=1)
+               Index Cond: ((date >= '2026-11-01'::date) AND (date < '2026-12-01'::date))
+               Buffers: shared hit=6
+         ->  Index Scan using claims_history_2026_10_employee_id_date_idx on claims_history_2026_10 claims_history_part_2  (cost=0.28..54.14 rows=1 width=11) (actual time=0.040..0.040 rows=0 loops=1)
+               Index Cond: ((date >= '2026-11-01'::date) AND (date < '2026-12-01'::date))
+               Buffers: shared hit=6
+         ->  Seq Scan on claims_history_2026_11 claims_history_part_3  (cost=0.00..52.61 rows=2107 width=11) (actual time=0.011..0.736 rows=2107 loops=1)
+               Filter: ((date >= '2026-11-01'::date) AND (date < '2026-12-01'::date))
+               Buffers: shared hit=21
+ Planning:
+   Buffers: shared hit=30
+ Planning Time: 0.386 ms
+ Execution Time: 1.974 ms
+```
+
+The time difference is small because each partition is small. The number of partitions read is the point: with 23 months of data it would be 1 instead of 23.
+
+### What speeds up and what slows down
+
+| Query or task | Effect | Why |
+|---|---|---|
+| Reports over a date range | Faster | Only matching months are read |
+| Removing old data | Much faster | Dropping a partition replaces a large `DELETE` |
+| `VACUUM` and index rebuilds | Faster per run | They work on one month at a time |
+| One employee on one day | About the same | `idx_history_employee_date` already finds the rows directly |
+| Lookup by `id` without a date | Slower | Every partition's index is searched |
+| An employee's full history | Slower | Every partition's index is searched |
+| Query planning | Slower | It grows with the number of partitions |
+
+The lookup by `id` shows the cost. It has no date, so all three partitions are searched to find one row:
+
+```
+ Append  (cost=0.28..24.91 rows=3 width=45) (actual time=0.013..0.014 rows=1 loops=1)
+   Buffers: shared hit=7
+   ->  Index Scan using claims_history_2026_09_pkey on claims_history_2026_09 claims_history_part_1  (cost=0.28..8.30 rows=1 width=45) (actual time=0.006..0.006 rows=0 loops=1)
+         Index Cond: (id = 92)
+         Buffers: shared hit=2
+   ->  Index Scan using claims_history_2026_10_pkey on claims_history_2026_10 claims_history_part_2  (cost=0.28..8.30 rows=1 width=45) (actual time=0.003..0.003 rows=0 loops=1)
+         Index Cond: (id = 92)
+         Buffers: shared hit=2
+   ->  Index Scan using claims_history_2026_11_pkey on claims_history_2026_11 claims_history_part_3  (cost=0.28..8.30 rows=1 width=45) (actual time=0.003..0.004 rows=1 loops=1)
+         Index Cond: (id = 92)
+         Buffers: shared hit=3
+ Planning:
+   Buffers: shared hit=18
+ Planning Time: 0.221 ms
+ Execution Time: 0.028 ms
+```
+
+**Uniqueness is also weaker.** PostgreSQL requires the partition key in every unique constraint, so the primary key becomes `(id, date)` and `id` alone is no longer guaranteed to be unique. A duplicate check on `(vendor, bill_number, date, amount)` would still work, because it includes `date`.

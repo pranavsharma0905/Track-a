@@ -63,7 +63,7 @@ def test_database():
     try:
         run_admin("CREATE DATABASE {}")
     except psycopg2.OperationalError as exc:
-        pytest.fail(f"PostgreSQL is not reachable. Run: docker compose up -d\n{exc}", pytrace=False)
+        pytest.fail(f"PostgreSQL is not reachable. Run: docker compose up -d db\n{exc}", pytrace=False)
     try:
         conn = psycopg2.connect(os.environ["DATABASE_URL"])
         with conn, conn.cursor() as cur:

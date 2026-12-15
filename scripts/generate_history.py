@@ -69,11 +69,11 @@ with open("data/claims_history.csv", "w", newline="") as f:
 
 print(f"Generated {len(rows)} historical claims")
 print(f"Date range: {START_DATE.strftime('%Y-%m-%d')} to {END_DATE.strftime('%Y-%m-%d')}")
-print(f"\nCategory distribution:")
+print("\nCategory distribution:")
 for cat in CATEGORIES:
     count = sum(1 for r in rows if r["category"] == cat)
     print(f"  {cat}: {count} ({count/len(rows)*100:.1f}%)")
-print(f"\nEmployee distribution:")
+print("\nEmployee distribution:")
 for grade in ["L1", "L2", "L3"]:
     emp_ids = [e["id"] for e in EMPLOYEES if e["grade"] == grade]
     count = sum(1 for r in rows if r["employee_id"] in emp_ids)

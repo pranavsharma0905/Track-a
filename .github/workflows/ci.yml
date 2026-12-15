@@ -1,0 +1,38 @@
+name: CI
+
+on: push
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: claims_user
+          POSTGRES_PASSWORD: claims_pass
+          POSTGRES_DB: claims_db
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U claims_user -d claims_db"
+          --health-interval 3s
+          --health-timeout 3s
+          --health-retries 20
+    env:
+      DATABASE_URL: postgresql://claims_user:claims_pass@localhost:5432/claims_db
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.10"
+          cache: pip
+      - run: pip install -r requirements.txt ruff==0.17.7
+      - name: Lint
+        run: ruff check .
+      # The tests fake the LLM, so no Groq key is needed.
+      - name: Test
+        run: pytest tests/ -v

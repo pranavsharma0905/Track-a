@@ -1,282 +1,148 @@
-# Expense Claim Checker
+# ClaimGuard AI — Expense Claim Checker
 
-> ValueHealth AI — Track A | AI/ML Intern Hiring Hackathon
+> ValueHealth AI hiring hackathon, Track A
 
-**Status:** Proposed design, not an implemented application. Commands, results and deployment details must be verified and filled in during the hackathon.
+ClaimGuard AI reads an expense bill, checks it against a 12-rule reimbursement policy, and returns **approve**, **reject** or **needs more info** with the rule that decided it.
 
-## Business requirements
+| Result | |
+|---|---|
+| **Sealed test accuracy** | **28/30 (93.3%)**, decision and rule both correct |
+| **Rules on the dev set** (LLM not used) | 69/70, against 65/70 for a baseline that checks each claim alone |
+| **Automated tests** | 72, all passing |
 
-Automate manual expense review for meals, cabs, hotels, train travel and health expenses. Extract receipt details, check numbered reimbursement policies (grade-specific limits for L1/L2/L3 employees), detect duplicates and cumulative violations, and recommend APPROVE, REJECT or NEEDS_MORE_INFO with evidence and a rule citation. No payment processing is in scope.
+## How it works
 
-## Employee grades
+**The LLM reads, the code decides.** The LLM only extracts fields from the bill text. Deterministic Python rules and SQL totals make every decision, so each one can be traced to a rule and text inside a bill cannot argue its way to an approval.
 
-| Grade | Label | Count | Description |
-|---|---|---|---|
-| L1 | Fresher / Intern | 7 | Lowest reimbursement limits |
-| L2 | Mid-level | 5 | Standard limits |
-| L3 | Senior | 3 | Highest limits, fewer approval requirements |
-
-## Policy rules (grade-specific)
-
-| # | Rule | L1 limit | L2 limit | L3 limit |
-|---|------|----------|----------|----------|
-| 1 | Meal daily cap per employee | ₹500 | ₹800 | ₹1,500 |
-| 2 | Cabs — time restriction | After 9 PM or airport only | After 9 PM or airport only | Anytime |
-| 3 | Cab daily cap per employee | ₹800 | ₹1,500 | ₹3,000 |
-| 4 | Hotel per night cap | ₹2,000 | ₹4,000 | ₹8,000 |
-| 5 | Hotel above cap needs prior approval | Yes | Yes | No |
-| 6 | Train class allowed | Sleeper only | 2nd AC | 1st AC |
-| 7 | GST required on bills above ₹500 | All grades | All grades | All grades |
-| 8 | No alcohol reimbursement | All grades | All grades | All grades |
-| 9 | Duplicate bills rejected (same vendor, bill number, date, amount) | All grades | All grades | All grades |
-| 10 | Bills older than 30 days from submission rejected | All grades | All grades | All grades |
-| 11 | Health/medical expense cap per month | ₹1,000 | ₹3,000 | ₹10,000 |
-| 12 | Max trip duration without approval | 2 days | 5 days | 10 days |
-
-Rules are stored in `policy.md` (2-page document with numbered rules) and in the `policy_rules` database table. The LLM reads the policy document to make decisions and cites the rule number. At kickoff, 2–3 new rules will be announced and added.
-
-## Proposed technology stack
+```mermaid
+flowchart LR
+  B[Bill text, .txt or PDF] --> L[LLM extracts fields]
+  L --> V[Validation]
+  V --> D[Duplicate check]
+  D --> S[SQL daily and monthly totals]
+  S --> R[Python rule engine]
+  R --> O[Decision, rule and reason]
+  O --> P[(PostgreSQL and audit log)]
+```
 
 | Layer | Technology |
 |---|---|
-| Frontend | Single HTML file with Tailwind CSS (CDN), Alpine.js, animated gradient borders |
-| Backend | Python 3.10+, FastAPI, Pydantic |
-| Database | PostgreSQL (via Docker Compose) |
-| LLM | Groq API (Llama 3.3 70B) — free tier, OpenAI-compatible |
-| Documents | Text-based bill parsing via LLM |
-| Rules | Python and parameterized SQL |
+| LLM | `openai/gpt-oss-120b`, an open-weight model, on Groq |
+| Backend | Python, FastAPI, Pydantic |
+| Database | PostgreSQL 16, psycopg2, parameterized SQL, no ORM |
+| Frontend | One HTML file with Tailwind CSS and Alpine.js, no build step |
+| Tests | pytest and ruff, run by GitHub Actions |
 | Packaging | Docker Compose |
-| Testing | Pytest |
-| CI | GitHub |
-| Development assistant | Claude Code with Superpowers plugin |
 
-Modular monolith; no Redis, Kafka, Kubernetes or microservices. Synchronous processing. Deployment on Render/Railway free tier is optional.
+## Setup
 
-## Architecture
-
-```mermaid
-flowchart TD
-  U[User] --> UI[Tailwind + Alpine.js UI]
-  UI --> API[FastAPI]
-  API --> X[LLM bill extraction via Groq]
-  X --> V[Pydantic validation]
-  V --> DC[Duplicate check — unique index]
-  DC --> CC[Cross-claim SQL aggregation]
-  CC --> RE[Policy rule engine]
-  RE --> D[Decision: approve / reject / needs_more_info]
-  D --> DB[(PostgreSQL)]
-  API --> DB
-```
-
-AI extracts structured data from bills and checks against policy rules. SQL computes cross-claim totals (daily caps via window functions). Python applies deterministic rules. Each decision stores the rule number, reason and evidence.
-
-## Data model
-
-### Table: `employees` — 15 rows, 5 columns
-
-| Column | Type | Notes |
-|---|---|---|
-| id | SERIAL | Primary key |
-| name | VARCHAR(100) | Employee name |
-| email | VARCHAR(100) | Unique |
-| grade | VARCHAR(2) | L1, L2 or L3 |
-| department | VARCHAR(50) | Engineering, Sales, etc. |
-
-### Table: `bills` — 100 rows, 12 columns
-
-| Column | Type | Notes |
-|---|---|---|
-| id | SERIAL | Primary key |
-| employee_id | INTEGER | FK → employees |
-| vendor | VARCHAR(100) | Vendor name |
-| bill_number | VARCHAR(50) | Invoice number |
-| date | DATE | Bill date |
-| amount | DECIMAL(10,2) | Bill amount in ₹ |
-| category | VARCHAR(20) | meal / cab / hotel / train / health |
-| gst_number | VARCHAR(20) | Nullable — may be missing |
-| trip_purpose | TEXT | Reason for expense |
-| travel_dates | VARCHAR(50) | Date range of trip |
-| raw_text | TEXT | Full extracted bill text |
-| created_at | TIMESTAMP | Auto-generated |
-
-**Unique constraint:** `(vendor, bill_number, date, amount)` — duplicate detection enforced at database level.
-
-### Table: `decisions` — 100 rows, 6 columns
-
-| Column | Type | Notes |
-|---|---|---|
-| id | SERIAL | Primary key |
-| bill_id | INTEGER | FK → bills, unique |
-| decision | VARCHAR(20) | approve / reject / needs_more_info |
-| rule_number | INTEGER | Which policy rule was applied |
-| reason | TEXT | One-line explanation |
-| created_at | TIMESTAMP | Auto-generated |
-
-### Table: `policy_rules` — 12 rows, 7 columns
-
-| Column | Type | Notes |
-|---|---|---|
-| id | SERIAL | Primary key |
-| rule_number | INTEGER | Unique, numbered |
-| category | VARCHAR(20) | meal / cab / hotel / train / health / all |
-| rule_text | TEXT | Human-readable rule description |
-| l1_limit | DECIMAL(10,2) | Limit for L1 grade (nullable) |
-| l2_limit | DECIMAL(10,2) | Limit for L2 grade (nullable) |
-| l3_limit | DECIMAL(10,2) | Limit for L3 grade (nullable) |
-
-### Table: `claims_history` — 50,000 rows, 7 columns
-
-| Column | Type | Notes |
-|---|---|---|
-| id | SERIAL | Primary key |
-| employee_id | INTEGER | FK → employees |
-| date | DATE | Claim date |
-| vendor | VARCHAR(100) | Vendor name |
-| bill_number | VARCHAR(50) | Invoice number |
-| amount | DECIMAL(10,2) | Amount in ₹ |
-| category | VARCHAR(20) | meal / cab / hotel / train / health |
-
-Generated by a seeded Python script. Exists for indexing and query plan demonstration.
-
-### Database summary
-
-| Table | Columns | Rows | Purpose |
-|---|---|---|---|
-| employees | 5 | 15 | Who submits claims (7 L1 + 5 L2 + 3 L3) |
-| bills | 12 | 100 | Synthetic claims to process |
-| decisions | 6 | 100 | One decision per bill |
-| policy_rules | 7 | 12 | Grade-specific numbered rules |
-| claims_history | 7 | 50,000 | For indexing / query plan demo |
-| **Total** | **37** | **~50,227** | |
-
-### Indexes (with EXPLAIN ANALYZE before/after)
-
-1. `idx_bills_employee_date` on `bills(employee_id, date)` — daily cap calculation
-2. `idx_bills_duplicate` UNIQUE on `bills(vendor, bill_number, date, amount)` — duplicate detection
-3. `idx_history_employee_date` on `claims_history(employee_id, date)` — query plan demo on 50K rows
-
-### Cross-claim SQL (window functions, not Python loops)
-
-```sql
--- Daily meal total per employee (required by judges)
-SELECT employee_id, date,
-       SUM(amount) OVER (PARTITION BY employee_id, date) AS daily_total
-FROM bills
-WHERE category = 'meal';
-```
-
-## Data and evaluation
-
-- Generate 100 realistic synthetic claims across 5 categories, 15 employees, 3 grades. Include messy cases: missing GST, unclear totals, duplicates, cumulative cap violations, grade-based edge cases.
-- Write a 2-page numbered policy document (`policy.md`) with 12 grade-specific rules.
-- Generate 50,000 seeded historical records for the claims_history table.
-- Split: ~70 dev claims + ~30 sealed test claims. Seal the test set before any tuning; commit split script and seed.
-- Compare decision accuracy against a simple baseline (per-claim rule checker without cross-claim history).
-- Report accuracy, rule citation correctness, confusion matrix and error analysis.
-- At kickoff, add 2–3 new policy rules and one data-layer change; re-evaluate without tuning on sealed set.
-
-## API endpoints
-
-| Method | Endpoint | Purpose |
-|---|---|---|
-| POST | /claims/check | Submit a bill for automated checking |
-| GET | /claims | List all processed claims |
-| GET | /claims/{id} | Get claim details and decision |
-| GET | /policies | List all policy rules |
-| GET | /health | Health check |
-| GET | /version | Commit SHA and model version |
-
-FastAPI with OpenAPI docs at `/docs`. Parameterized queries. No credentials in repo.
-
-## Repository layout
-
-```text
-expense-claim-checker/
-├── README.md
-├── CLAUDE.md
-├── policy.md                # 2-page numbered reimbursement policy
-├── backend/
-│   ├── main.py              # FastAPI app
-│   ├── extraction.py        # LLM bill extraction via Groq
-│   ├── rules.py             # Policy rule engine
-│   ├── database.py          # PostgreSQL connection and queries
-│   └── models.py            # Pydantic models
-├── frontend/
-│   └── index.html           # Single-file UI (Tailwind + Alpine.js)
-├── scripts/
-│   ├── generate_claims.py   # Generate 100 synthetic claims
-│   ├── generate_history.py  # Generate 50K history rows
-│   ├── seed_db.py           # Load data into PostgreSQL
-│   └── split_data.py        # Dev/test split with seed
-├── database/
-│   ├── schema.sql           # Table definitions, constraints, indexes
-│   └── seed.sql             # Initial policy rules and employees
-├── tests/
-│   ├── test_rules.py        # Policy rule unit tests
-│   └── test_api.py          # API smoke tests
-├── docs/
-│   ├── architecture.md
-│   ├── data_model.md
-│   ├── api_reference.md
-│   ├── evaluation.md
-│   ├── runbook.md
-│   └── limitations.md
-├── predictions/             # Sealed test set predictions
-├── docker-compose.yml
-├── .env.example
-├── requirements.txt
-├── DATA.md
-└── AI_USAGE.md
-```
-
-## Setup (planned)
+You need Docker and a [Groq API key](https://console.groq.com/keys).
 
 ```bash
-# One-command startup
+cp .env.example .env        # then set GROQ_API_KEY in .env
 docker compose up --build
-
-# Run tests
-pytest tests/ -v
-
-# Generate and load data
-python scripts/generate_claims.py
-python scripts/generate_history.py
-python scripts/seed_db.py
 ```
 
-Environment variables (`.env.example`):
+Open http://localhost:8000. The first start creates the database and loads the data.
+
+To run it without Docker, with `venv/bin/uvicorn backend.main:app --reload`, or if something fails, see the [runbook](docs/runbook.md).
+
+### Demo logins
+
+Every account uses the password `pass123`.
+
+| Username | Role | Can do |
+|---|---|---|
+| `employee1` to `employee7` | Employee | Submit claims and see their own |
+| `reviewer1`, `reviewer2` | Finance Reviewer | See all claims, approve or reject with a reason |
+| `admin1` | Administrator | All of the above for any employee, edit policy limits, read the audit log |
+
+To try it, log in as `employee1` and upload [samples/sample_bill.pdf](samples/sample_bill.pdf). It should be rejected under Rule 2, because the bill includes alcohol.
+
+### Tests
+
+```bash
+venv/bin/pytest tests/ -v
 ```
-DATABASE_URL=postgresql://user:pass@localhost:5432/claims
-GROQ_API_KEY=your_groq_api_key_here
-LLM_MODEL=llama-3.3-70b-versatile
-```
 
-## Hackathon priorities
+This needs the [development setup](docs/runbook.md#run-without-docker-for-development) and PostgreSQL running. The tests use a temporary database and a fake LLM, so they need no Groq quota. GitHub Actions runs them with a lint check on every push.
 
-| Criterion | Weight |
-|---|---:|
-| Sealed test results and baseline | 35% |
-| Approach and ML/data reasoning | 25% |
-| Evaluation and error analysis | 20% |
-| Code quality and reproducibility | 20% |
+## Policy rules
 
-Build order: Level 1 (Extract) → Level 2 (Decide) → Level 3 (Ship). Accuracy and reproducibility before visual polish.
+The full text is in [policy.md](policy.md).
 
-## Submission checklist
+| # | Rule | L1 | L2 | L3 |
+|---:|---|---|---|---|
+| 1 | Daily meal cap | ₹500 | ₹800 | ₹1,500 |
+| 2 | No alcohol | All grades | All grades | All grades |
+| 3 | Cab time and purpose | After 9 PM or airport | After 9 PM or airport | Anytime |
+| 4 | Daily cab cap | ₹800 | ₹1,500 | ₹3,000 |
+| 5 | Hotel cap per night | ₹2,000 | ₹4,000 | ₹8,000 |
+| 6 | Prior approval for hotels over the cap | Required | Required | Exempt |
+| 7 | Highest train class | Sleeper | 2nd AC | 1st AC |
+| 8 | Monthly health cap | ₹1,000 | ₹3,000 | ₹10,000 |
+| 9 | GST number on bills above ₹500 | Required | Required | Required |
+| 10 | Bills older than 30 days | Rejected | Rejected | Rejected |
+| 11 | Duplicate bills | Rejected | Rejected | Rejected |
+| 12 | Longest trip without approval | 2 days | 5 days | 10 days |
 
-- [ ] Repository from starter template by 10:15
-- [ ] Commits from every member throughout the day
-- [ ] Predictions file (one decision + rule per sealed test claim)
-- [ ] Data scripts (generate, split, schema, seed) — one command
-- [ ] docs/ folder (architecture, data model, API, evaluation, runbook, limitations)
-- [ ] Pinned dependencies, .env.example, no secrets
-- [ ] Automated tests (policy rules + API smoke)
-- [ ] /health and /version endpoints
-- [ ] README.md with approach, results, schema rationale, query plans, member contributions
-- [ ] AI_USAGE.md (tools used + 3 AI mistakes caught)
-- [ ] DATA.md (generation method, size, fields, split method)
-- [ ] Deployed URL (optional)
+## Evaluation
 
-## Open decisions
+The 30 sealed claims were run once through the live system, with no tuning on them.
 
-LLM provider confirmed as Groq (Llama 3.3 70B free tier). Final policy rules to be adapted at kickoff when new requirements are announced. Deployment target is Render free tier if time permits. Team size: 2 active contributors.
+| Expected \ Predicted | approve | reject | needs more info |
+|---|---:|---:|---:|
+| **approve** (21) | 21 | 0 | 0 |
+| **reject** (6) | 2 | 4 | 0 |
+| **needs more info** (3) | 0 | 0 | 3 |
+
+**Both errors are missed duplicates (Rule 11).** The random split put their originals in the dev set, so the system had never seen them. The score stands as 28/30. [DATA.md](DATA.md) explains the split.
+
+On the dev set, the whole gain over the baseline comes from the daily meal cap, which can only be checked across claims.
+
+To run the sealed test again, start the server and run `venv/bin/python scripts/run_sealed_test.py`. **This deletes all saved claims.** Its output is [predictions/system_predictions.json](predictions/system_predictions.json). `test_predictions.json` is the answer key.
+
+## Database
+
+Caps depend on an employee's other claims, so SQL window functions calculate daily and monthly totals. A unique constraint blocks duplicate bills, and an append-only audit log keeps every saved decision.
+
+`EXPLAIN ANALYZE` for one employee's daily meal total over 50,000 rows:
+
+| | Plan | Pages read | Time |
+|---|---|---:|---:|
+| Without index | Sequential scan | 528 | 5.9 ms |
+| With `idx_history_employee_date` | Bitmap index scan | 6 | 0.04 ms |
+
+The full plans, the schema and a partitioning design for 50 million rows are in [docs/data_model.md](docs/data_model.md).
+
+## Known limitations
+
+- **No real security.** The logins and roles only change what the page shows. The API does not check them.
+- **No photos or scans.** Only text, `.txt` files and PDFs with selectable text can be read.
+- **The LLM can misread a bill.** A misread vendor name can also let a duplicate through.
+- **Small, synthetic test set.** Thirty claims from a few templates do not show how it handles real bills, and no test claim covers Rules 1, 4, 5, 8, 10 or 12.
+- **One LLM provider.** If Groq is down or the quota runs out, claims cannot be checked.
+
+See [docs/limitations.md](docs/limitations.md) for the rest.
+
+## Documentation
+
+| Document | Contents |
+|---|---|
+| [Architecture](docs/architecture.md) | Request flow, rule order and policy interpretation |
+| [Data model](docs/data_model.md) | Schema, design choices, query plans and partitioning |
+| [API reference](docs/api_reference.md) | Endpoints with examples |
+| [Evaluation](docs/evaluation.md) | Method, results and error analysis |
+| [Runbook](docs/runbook.md) | Setup, common tasks and troubleshooting |
+| [Limitations](docs/limitations.md) | What the system does not do |
+| [DATA.md](DATA.md) | How the data was made and split |
+| [AI_USAGE.md](AI_USAGE.md) | AI tools used and mistakes caught |
+
+## Member contributions
+
+From the commit history:
+
+| Member | Contributions |
+|---|---|
+| [Pranav Sharma](https://github.com/pranavsharma0905) | Project README and initial design |
+| [vida181105](https://github.com/vida181105) | Data and policy, database, backend, tests, evaluation, frontend and documentation |

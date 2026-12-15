@@ -4,7 +4,8 @@ Decisions are recommendations. Under the policy, a finance reviewer confirms the
 
 ## Evaluation
 
-- **End-to-end accuracy is not known yet.** The dev result assumes perfect extraction, and the sealed test set has not been run. See [evaluation.md](evaluation.md).
+- **The test set is small.** End-to-end accuracy is 28/30 (93.3%) on the sealed test set. Both errors are missed duplicates whose originals were in the dev set. See [evaluation.md](evaluation.md).
+- **Six rules are not in the sealed test:** 1, 4, 5, 8, 10 and 12. They are covered by the automated tests, and Rules 1 and 10 also by the dev set.
 - **All data is synthetic** and generated from a few templates.
 
 ## Reading bills

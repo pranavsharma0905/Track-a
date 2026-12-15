@@ -349,11 +349,11 @@ with open("predictions/test_predictions.json", "w") as f:
 print(f"Generated {len(claims)} total claims:")
 print(f"  Dev set: {len(dev_claims)}")
 print(f"  Sealed test set: {len(test_claims)}")
-print(f"\nDecision distribution:")
+print("\nDecision distribution:")
 for d in ["approve", "reject", "needs_more_info"]:
     count = sum(1 for c in claims if c["expected_decision"] == d)
     print(f"  {d}: {count}")
-print(f"\nRule violation distribution:")
+print("\nRule violation distribution:")
 for r in range(1, 13):
     count = sum(1 for c in claims if c["expected_rule"] == r)
     if count > 0:

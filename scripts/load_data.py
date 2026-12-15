@@ -1,9 +1,30 @@
+"""Create the tables and load employees, policy rules and claim history.
+
+Safe to run again: it does nothing once the data is loaded. From the project root:
+    python scripts/load_data.py
+"""
+
 import json
-import csv
+import os
+import sys
+
 import psycopg2
 
-conn = psycopg2.connect("postgresql://claims_user:claims_pass@localhost:5432/claims_db")
+DATABASE_URL = os.getenv("DATABASE_URL", "postgresql://claims_user:claims_pass@localhost:5432/claims_db")
+
+conn = psycopg2.connect(DATABASE_URL)
 cur = conn.cursor()
+
+cur.execute("SELECT to_regclass('public.employees') IS NOT NULL")
+if not cur.fetchone()[0]:
+    with open("database/schema.sql") as f:
+        cur.execute(f.read())
+    print("Created the tables")
+
+cur.execute("SELECT EXISTS (SELECT 1 FROM employees)")
+if cur.fetchone()[0]:
+    print("Data is already loaded")
+    sys.exit()
 
 # 1. Load employees
 with open("data/employees.json") as f:
