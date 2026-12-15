@@ -8,7 +8,7 @@
 
 ## Section A — Meal Expenses
 
-**Rule 1: Daily meal cap.** Meal reimbursements are capped per employee per calendar day based on grade. L1 (Fresher/Intern): ₹500. L2 (Mid-level): ₹800. L3 (Senior): ₹1,500. Claims exceeding the daily cap across all meal bills for that day shall be rejected. The cap applies to the total of all meal claims submitted by the same employee on a single day, not per bill.
+**Rule 1: Daily meal cap.** Meal reimbursements are capped per employee per calendar day based on grade. L1 (Fresher/Intern): ₹500. L2 (Mid-level): ₹800. L3 (Senior): ₹1,500. Claims exceeding the daily cap across all meal bills for that day shall be rejected. The cap applies to the total of all approved meal claims by the same employee on a single day, not per bill.
 
 **Rule 2: No alcohol reimbursement.** Bills containing charges for alcoholic beverages are not reimbursable under any category. If alcohol appears on a meal bill, the entire bill is rejected.
 
