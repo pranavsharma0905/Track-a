@@ -17,12 +17,13 @@ from contextlib import asynccontextmanager, contextmanager
 from datetime import date, time
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
-from typing import Literal, NamedTuple, Optional
+from typing import Annotated, Literal, NamedTuple, Optional
 
 import openai
 import psycopg2
+import psycopg2.errors
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from psycopg2.extras import RealDictCursor
@@ -64,6 +65,16 @@ def read_git_sha() -> str:
         return "unknown"
 
 
+def migrate_database() -> None:
+    """Apply database/migrations/*.sql, which are written to be safe to repeat."""
+    try:
+        with db_cursor() as cur:
+            for path in sorted((ROOT / "database" / "migrations").glob("*.sql")):
+                cur.execute(path.read_text(encoding="utf-8"))
+    except psycopg2.errors.UndefinedTable as exc:
+        raise RuntimeError("Database tables are missing. Load database/schema.sql first.") from exc
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     missing = [name for name in ("DATABASE_URL", "GROQ_API_KEY") if not os.getenv(name)]
@@ -75,6 +86,7 @@ async def lifespan(app: FastAPI):
     app.state.git_sha = read_git_sha()
     # Sync endpoints run on up to 40 threads, so the pool must allow 40 connections.
     app.state.pool = ThreadedConnectionPool(1, 40, os.environ["DATABASE_URL"], connect_timeout=5)
+    migrate_database()
     app.state.llm = openai.OpenAI(
         api_key=os.environ["GROQ_API_KEY"], base_url=GROQ_BASE_URL, timeout=30, max_retries=2
     )
@@ -110,6 +122,10 @@ def db_cursor():
 # --------------------------------------------------------------------------
 
 Decision = Literal["approve", "reject", "needs_more_info"]
+
+# Roles only decide what the UI shows. The caller states its own role and nothing
+# verifies it, so this is not access control.
+Role = Literal["employee", "finance_reviewer", "administrator"]
 
 
 class ClaimRequest(BaseModel):
@@ -216,6 +232,28 @@ class ClaimResponse(BaseModel):
     reason: str
     extracted_fields: ExtractedFields
     daily_total: Optional[float] = None
+
+
+class ReviewRequest(BaseModel):
+    decision: Literal["approve", "reject"]
+    reason: str = Field(max_length=1000)
+
+    @field_validator("reason")
+    @classmethod
+    def not_blank(cls, value: str) -> str:
+        value = value.replace("\x00", "").strip()
+        if not value:
+            raise ValueError("reason must not be blank")
+        return value
+
+
+Limit = Annotated[Decimal, Field(gt=0, lt=10**8, decimal_places=2)]  # DECIMAL(10,2)
+
+
+class PolicyLimits(BaseModel):
+    l1_limit: Limit
+    l2_limit: Limit
+    l3_limit: Limit
 
 
 # --------------------------------------------------------------------------
@@ -426,6 +464,18 @@ SAVE_DECISION_SQL = """
         reason = EXCLUDED.reason, created_at = CURRENT_TIMESTAMP
 """
 
+# Called after the decision is saved, in the same transaction.
+WRITE_AUDIT_SQL = """
+    INSERT INTO audit_log (claim_id, employee_name, vendor, bill_number, amount, decided_by,
+                           previous_decision, decision, rule_number, reason)
+    SELECT b.id, e.name, b.vendor, b.bill_number, b.amount, d.decided_by,
+           %s, d.decision, d.rule_number, d.reason
+    FROM bills b
+    JOIN employees e ON e.id = b.employee_id
+    JOIN decisions d ON d.bill_id = b.id
+    WHERE b.id = %s
+"""
+
 # Totals are the claims already approved plus the one being checked; rejected and
 # needs_more_info claims use up none of the cap. claims_history is demo data for
 # query plans and is deliberately not counted.
@@ -447,6 +497,9 @@ TOTALS_SQL = """
 """
 
 
+LIMIT_RULES = (1, 4, 5, 8, 9, 12)  # the rules whose limits the engine reads from the database
+
+
 def load_limits(cur, grade: str) -> dict[int, Optional[Decimal]]:
     cur.execute(
         """SELECT rule_number,
@@ -455,7 +508,7 @@ def load_limits(cur, grade: str) -> dict[int, Optional[Decimal]]:
         (grade,),
     )
     limits = {row["rule_number"]: row["grade_limit"] for row in cur.fetchall()}
-    missing = [n for n in (1, 4, 5, 8, 9, 12) if limits.get(n) is None]
+    missing = [n for n in LIMIT_RULES if limits.get(n) is None]
     if missing:
         log.error("policy_rules has no %s limit for rules %s", grade, missing)
         raise HTTPException(500, f"Policy limits are missing for rules {missing}. Run scripts/load_data.py.")
@@ -523,6 +576,7 @@ def decide_and_store(employee_id: int, bill_text: str, bill: ExtractedFields) ->
         reason = (f"{rule_label(verdict.rule_number)}: {verdict.reason}"
                   if verdict.rule_number else verdict.reason)
         cur.execute(SAVE_DECISION_SQL, (bill_id, verdict.decision, verdict.rule_number, reason))
+        cur.execute(WRITE_AUDIT_SQL, (previous["decision"] if previous else None, bill_id))
 
     return ClaimResponse(claim_id=bill_id, decision=verdict.decision, rule_number=verdict.rule_number,
                          reason=reason, extracted_fields=bill, daily_total=totals["daily_total"])
@@ -555,39 +609,137 @@ CLAIMS_SQL = """
     SELECT b.id, b.employee_id, e.name AS employee_name, e.grade AS employee_grade,
            b.vendor, b.bill_number, b.date, b.amount::float AS amount, b.category, b.gst_number,
            b.trip_purpose, b.travel_dates, b.raw_text, b.created_at,
-           d.decision, d.rule_number, d.reason, d.created_at AS decided_at
+           d.decision, d.rule_number, d.reason, d.decided_by, d.created_at AS decided_at
     FROM bills b
     JOIN employees e ON e.id = b.employee_id
     LEFT JOIN decisions d ON d.bill_id = b.id
 """
 
 
+def require_role(role: Role, *allowed: Role) -> None:
+    if role not in allowed:
+        names = " or ".join(name.replace("_", " ") for name in allowed)
+        raise HTTPException(403, f"This action is for the {names} role.")
+
+
+def employee_filter(role: Optional[Role], employee_id: Optional[int]) -> Optional[int]:
+    """The employee whose claims may be shown, or None for all claims."""
+    if role == "employee" and employee_id is None:
+        raise HTTPException(422, "employee_id is required when role is employee.")
+    return employee_id
+
+
+EmployeeId = Annotated[Optional[int], Query(gt=0, le=2_147_483_647)]
+
+
 @app.get("/claims")
-def list_claims():
+def list_claims(role: Optional[Role] = None, employee_id: EmployeeId = None):
+    owner = employee_filter(role, employee_id)
     with db_cursor() as cur:
-        cur.execute(CLAIMS_SQL + " ORDER BY b.id DESC")
+        cur.execute(
+            CLAIMS_SQL + " WHERE (%(owner)s::int IS NULL OR b.employee_id = %(owner)s) ORDER BY b.id DESC",
+            {"owner": owner},
+        )
         return cur.fetchall()
 
 
 @app.get("/claims/{claim_id}")
-def get_claim(claim_id: int):
+def get_claim(claim_id: int, role: Optional[Role] = None, employee_id: EmployeeId = None):
+    owner = employee_filter(role, employee_id)
     with db_cursor() as cur:
         cur.execute(CLAIMS_SQL + " WHERE b.id = %s::bigint", (claim_id,))
         claim = cur.fetchone()
-    if not claim:
+    if not claim or (owner is not None and claim["employee_id"] != owner):
         raise HTTPException(404, f"Claim {claim_id} not found.")
     return claim
+
+
+@app.post("/claims/{claim_id}/review")
+def review_claim(claim_id: int, review: ReviewRequest, role: Role):
+    """Replace a claim's decision with a person's, which is final."""
+    require_role(role, "finance_reviewer", "administrator")
+    with db_cursor() as cur:
+        # Same lock as decide_and_store: an approval changes the employee's cap totals.
+        cur.execute(
+            """SELECT e.id FROM employees e JOIN bills b ON b.employee_id = e.id
+               WHERE b.id = %s::bigint FOR UPDATE OF e""",
+            (claim_id,),
+        )
+        if not cur.fetchone():
+            raise HTTPException(404, f"Claim {claim_id} not found.")
+        cur.execute("SELECT decision FROM decisions WHERE bill_id = %s", (claim_id,))
+        previous = cur.fetchone()
+        # An approval breaks no rule; a rejection keeps the rule already cited, if any.
+        cur.execute(
+            """INSERT INTO decisions (bill_id, decision, reason, decided_by)
+               VALUES (%s, %s, %s, %s)
+               ON CONFLICT (bill_id) DO UPDATE
+               SET decision = EXCLUDED.decision, reason = EXCLUDED.reason,
+                   decided_by = EXCLUDED.decided_by, created_at = CURRENT_TIMESTAMP,
+                   rule_number = CASE WHEN EXCLUDED.decision = 'reject' THEN decisions.rule_number END""",
+            (claim_id, review.decision, review.reason, role),
+        )
+        cur.execute(WRITE_AUDIT_SQL, (previous["decision"] if previous else None, claim_id))
+        cur.execute(CLAIMS_SQL + " WHERE b.id = %s", (claim_id,))
+        claim = cur.fetchone()
+    log.info("review claim_id=%s role=%s previous=%s decision=%s reason=%s", claim_id, role,
+             previous["decision"] if previous else None, review.decision, review.reason)
+    return claim
+
+
+@app.get("/audit")
+def list_audit(role: Optional[Role] = None):
+    """Every saved decision, newest first, including ones later replaced."""
+    if role:
+        require_role(role, "administrator")
+    with db_cursor() as cur:
+        cur.execute("""
+            SELECT id, claim_id, employee_name, vendor, bill_number, amount::float AS amount,
+                   decided_by, previous_decision, decision, rule_number, reason, created_at
+            FROM audit_log ORDER BY id DESC
+        """)
+        return cur.fetchall()
+
+
+POLICIES_SQL = """
+    SELECT rule_number, category, rule_text, l1_limit::float AS l1_limit,
+           l2_limit::float AS l2_limit, l3_limit::float AS l3_limit
+    FROM policy_rules
+"""
+
+
+def with_title(rule: dict) -> dict:
+    """Add the rule's title from policy.md, which unlike rule_text contains no limits."""
+    return {**rule, "title": app.state.rule_titles.get(rule["rule_number"], rule["rule_text"])}
 
 
 @app.get("/policies")
 def list_policies():
     with db_cursor() as cur:
-        cur.execute("""
-            SELECT rule_number, category, rule_text, l1_limit::float AS l1_limit,
-                   l2_limit::float AS l2_limit, l3_limit::float AS l3_limit
-            FROM policy_rules ORDER BY rule_number
-        """)
-        return cur.fetchall()
+        cur.execute(POLICIES_SQL + " ORDER BY rule_number")
+        return [with_title(rule) for rule in cur.fetchall()]
+
+
+@app.put("/policies/{rule_number}")
+def update_policy(rule_number: int, limits: PolicyLimits, role: Role):
+    """Change a rule's limits. They apply from the next claim; past decisions stay."""
+    require_role(role, "administrator")
+    if rule_number not in LIMIT_RULES:
+        raise HTTPException(400, f"Rule {rule_number} has no adjustable limits.")
+    values = (limits.l1_limit, limits.l2_limit, limits.l3_limit)
+    if rule_number == 12 and any(value % 1 for value in values):
+        raise HTTPException(422, "Trip duration limits must be whole days.")
+    with db_cursor() as cur:
+        cur.execute(
+            "UPDATE policy_rules SET l1_limit = %s, l2_limit = %s, l3_limit = %s WHERE rule_number = %s",
+            (*values, rule_number),
+        )
+        cur.execute(POLICIES_SQL + " WHERE rule_number = %s", (rule_number,))
+        rule = cur.fetchone()
+    if not rule:
+        raise HTTPException(404, f"Rule {rule_number} not found.")
+    log.info("policy rule=%s limits L1=%s L2=%s L3=%s", rule_number, *values)
+    return with_title(rule)
 
 
 @app.get("/health")

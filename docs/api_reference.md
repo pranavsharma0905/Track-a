@@ -2,12 +2,19 @@
 
 Base URL for local use: `http://localhost:8000`. Interactive docs are at `/docs`. There is no authentication.
 
+## Roles
+
+Some endpoints take a `role` query parameter: `employee`, `finance_reviewer` or `administrator`. **The caller states its own role and nothing verifies it.** It exists so the UI can show the right data, not to protect it. Leaving `role` out of a GET request returns everything.
+
 | Method | Path | Purpose |
 |---|---|---|
 | POST | [/claims/check](#post-claimscheck) | Check a bill and save the decision |
-| GET | [/claims](#get-claims) | List all saved claims |
+| GET | [/claims](#get-claims) | List saved claims |
 | GET | [/claims/{id}](#get-claimsid) | Get one claim |
+| POST | [/claims/{id}/review](#post-claimsidreview) | Approve or reject a claim as a finance reviewer or administrator |
+| GET | [/audit](#get-audit) | List every decision ever saved |
 | GET | [/policies](#get-policies) | List the policy rules |
+| PUT | [/policies/{rule_number}](#put-policiesrule_number) | Change a rule's limits |
 | GET | [/health](#get-health) | Health check |
 | GET | [/version](#get-version) | Commit and LLM model |
 
@@ -116,7 +123,8 @@ Errors have the form `{"detail": "Employee 99 not found."}`. For 422, `detail` i
 
 | Status | Cause |
 |---|---|
-| 404 | Unknown employee |
+| 403 | The stated role may not do this |
+| 404 | Unknown employee or claim |
 | 422 | Missing, blank or invalid input |
 | 500 | `policy_rules` is missing a limit |
 | 502 | LLM unavailable, API key rejected, or no usable answer after two attempts |
@@ -124,10 +132,11 @@ Errors have the form `{"detail": "Employee 99 not found."}`. For 422, `detail` i
 
 ## GET /claims
 
-Returns all saved claims, newest first, without pagination.
+Returns saved claims, newest first, without pagination. With `role=employee`, `employee_id` is required and only that employee's claims are returned.
 
 ```bash
 curl http://localhost:8000/claims
+curl 'http://localhost:8000/claims?role=employee&employee_id=4'
 ```
 
 ```json
@@ -150,6 +159,7 @@ curl http://localhost:8000/claims
     "decision": "approve",
     "rule_number": null,
     "reason": "Within all applicable policy limits.",
+    "decided_by": "system",
     "decided_at": "2026-12-15T06:06:35.580000"
   }
 ]
@@ -157,13 +167,57 @@ curl http://localhost:8000/claims
 
 ## GET /claims/{id}
 
-Returns one claim in the same format as an item from `GET /claims`.
+Returns one claim in the same format as an item from `GET /claims`. With `role=employee` and `employee_id`, another employee's claim returns 404.
 
 ```bash
 curl http://localhost:8000/claims/4
 ```
 
 An unknown ID returns 404: `{"detail": "Claim 9999 not found."}`
+
+## POST /claims/{id}/review
+
+Replaces the claim's decision with a person's. Requires `role=finance_reviewer` or `role=administrator`.
+
+| Field | Type | Notes |
+|---|---|---|
+| `decision` | string | `approve` or `reject` |
+| `reason` | string | Required, up to 1,000 characters |
+
+```bash
+curl -X POST 'http://localhost:8000/claims/3/review?role=finance_reviewer' \
+  -H 'Content-Type: application/json' \
+  -d '{"decision": "approve", "reason": "Urgent client visit, confirmed by manager"}'
+```
+
+Returns the updated claim in the `GET /claims` format, with `decided_by` set to the role used. An approval clears `rule_number`; a rejection keeps the rule already cited, if any. A claim approved this way counts toward the employee's caps.
+
+## GET /audit
+
+Returns every saved decision, newest first, including ones later replaced. If `role` is given, it must be `administrator`. Submissions that were never saved, such as duplicates, are not included.
+
+```bash
+curl 'http://localhost:8000/audit?role=administrator'
+```
+
+```json
+[
+  {
+    "id": 31,
+    "claim_id": 3,
+    "employee_name": "Amit Kumar",
+    "vendor": "Rapido",
+    "bill_number": "RPD-2026-0067",
+    "amount": 549.68,
+    "decided_by": "finance_reviewer",
+    "previous_decision": "reject",
+    "decision": "approve",
+    "rule_number": null,
+    "reason": "Urgent client visit, confirmed by manager",
+    "created_at": "2026-12-15T08:24:38.120000Z"
+  }
+]
+```
 
 ## GET /policies
 
@@ -177,6 +231,7 @@ curl http://localhost:8000/policies
 [
   {
     "rule_number": 1,
+    "title": "Daily meal cap",
     "category": "meal",
     "rule_text": "Meal daily cap per employee",
     "l1_limit": 500.0,
@@ -185,6 +240,18 @@ curl http://localhost:8000/policies
   }
 ]
 ```
+
+## PUT /policies/{rule_number}
+
+Changes the limits of rule 1, 4, 5, 8, 9 or 12. Requires `role=administrator`. Other rules have no adjustable limits and return 400. Limits must be above 0, and whole days for Rule 12.
+
+```bash
+curl -X PUT 'http://localhost:8000/policies/1?role=administrator' \
+  -H 'Content-Type: application/json' \
+  -d '{"l1_limit": 600, "l2_limit": 800, "l3_limit": 1500}'
+```
+
+Returns the updated rule. The change applies from the next claim. It does not update `policy.md`.
 
 ## GET /health
 

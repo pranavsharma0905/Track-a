@@ -64,6 +64,14 @@ curl -X POST http://localhost:8000/claims/check \
 
 The second command should return `"decision": "approve"`. It saves a claim, so clear it before an evaluation.
 
+The web UI is at http://localhost:8000. The demo logins all use the password `pass123`:
+
+| Username | Opens as |
+|---|---|
+| `employee1` to `employee7` | Employee, for employee IDs 1 to 7 |
+| `reviewer1`, `reviewer2` | Finance Reviewer |
+| `admin1` | Administrator |
+
 Interactive API docs are at http://localhost:8000/docs. Adminer, a database browser, is at http://localhost:8080 (system PostgreSQL, server `db`; the username, password and database are in `docker-compose.yml`).
 
 ## Run the tests
@@ -82,13 +90,15 @@ PostgreSQL must be running. The tests create and drop their own temporary databa
 docker exec claims_db psql -U claims_user -d claims_db -c "TRUNCATE bills, decisions RESTART IDENTITY"
 ```
 
+The audit log is kept on purpose. To clear it as well, add `audit_log` to the list of tables.
+
 **Rebuild the database.** This deletes all data. Repeat steps 3 and 4 afterwards.
 
 ```bash
 docker compose down -v
 ```
 
-**Change a grade limit.** Update `policy_rules`, for example `UPDATE policy_rules SET l1_limit = 600 WHERE rule_number = 1`. It applies to the next claim. Make the same change in `policy.md` and `scripts/load_data.py`.
+**Change a grade limit.** In the web UI, choose Administrator, then Policy rules. It applies to the next claim. Make the same change in `policy.md` and `scripts/load_data.py`.
 
 **Change the model.** Set `LLM_MODEL` in `.env` and restart the server. `GET /version` shows the model in use.
 
@@ -100,7 +110,7 @@ docker compose down -v
 |---|---|
 | `Missing environment variables` at startup | `.env` is missing or incomplete. Repeat step 2. |
 | `connection refused` at startup | PostgreSQL is not running. Run `docker compose up -d`. |
-| `relation "employees" does not exist` | The tables were not created. Run step 4. |
+| `Database tables are missing` at startup | The tables were not created. Run step 4. |
 | `Key (id)=(1) already exists` from `load_data.py` | The data is already loaded. Nothing needs to be done. |
 | 502 "rejected the API key" | Check `GROQ_API_KEY` and restart the server. |
 | 502 "unavailable", and the log says the model does not exist | Groq has retired the model. Set a current one in `LLM_MODEL`. |

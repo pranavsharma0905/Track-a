@@ -9,7 +9,7 @@ Decisions are recommendations. Under the policy, a finance reviewer confirms the
 
 ## Reading bills
 
-- **Text only.** Photos, scans and PDFs are not supported.
+- **No photos or scans.** The API accepts text only. The web UI can also read `.txt` files and PDFs that contain selectable text.
 - **The LLM can misread a bill.** Bill, GST and approval numbers are checked against the text. Vendor, date, amount, category and alcohol items are not.
 - **A misread vendor weakens duplicate detection,** because duplicates match on vendor, bill number, date and amount. Letter case is ignored, but "IRCTC" and "IRCTC Ticket" count as different vendors.
 - **Incomplete bills are not saved.** A bill without a readable vendor, bill number, date, amount or category returns `needs_more_info` and leaves no record.
@@ -25,10 +25,10 @@ Decisions are recommendations. Under the policy, a finance reviewer confirms the
 
 ## Operation
 
-- **No authentication.** Anyone who can reach the API can submit claims for any employee and read every claim. Do not expose it publicly as it is.
+- **No authentication.** The role screen only changes what the UI shows. Anyone who can reach the API can claim any role, act for any employee and read every claim. Do not expose it publicly as it is.
+- **The audit log does not name people.** It shows the reviewer's role, and does not show when an administrator submitted a claim for an employee. It also leaves out policy limit changes, which appear only in the server log.
+- **Changing a limit does not update `policy.md`,** so the two can drift apart.
 - **Bill text is sent to Groq,** including any personal or medical details in it.
 - **It depends on one LLM provider.** If Groq is down or the quota is used up, no claims can be checked. Nothing is queued.
-- **Only the latest decision is stored.** A resubmission overwrites the earlier one, which then remains only in the server log.
 - **Bill age uses the server's date.** A server outside India could be a day off around midnight.
 - **`GET /claims` has no pagination** and will slow down as claims grow.
-- **There is no web interface yet,** only the API.

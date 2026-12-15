@@ -1,6 +1,6 @@
 # Data model
 
-PostgreSQL 16 with five tables, defined in [database/schema.sql](../database/schema.sql).
+PostgreSQL 16 with six tables. Five are defined in [database/schema.sql](../database/schema.sql). The server adds `audit_log` and the `decisions.decided_by` column at startup from [database/migrations](../database/migrations/001_audit_log.sql).
 
 ```mermaid
 erDiagram
@@ -42,7 +42,22 @@ erDiagram
     varchar decision
     int rule_number
     text reason
+    varchar decided_by
     timestamp created_at
+  }
+  audit_log {
+    int id PK
+    int claim_id
+    varchar employee_name
+    varchar vendor
+    varchar bill_number
+    decimal amount
+    varchar decided_by
+    varchar previous_decision
+    varchar decision
+    int rule_number
+    text reason
+    timestamptz created_at
   }
   claims_history {
     int id PK
@@ -61,13 +76,15 @@ erDiagram
 | `policy_rules` | 12 | Rules and their limits per grade |
 | `bills` | 0 | One row per submitted bill |
 | `decisions` | 0 | The latest decision for each bill |
+| `audit_log` | 0 | Every decision ever saved, including replaced ones |
 | `claims_history` | 50,000 | Synthetic past claims, used only for the query plans below |
 
 ## Design choices
 
 - **The database enforces validity.** Check constraints limit grades, categories and decisions to known values and require positive amounts.
 - **Duplicates are blocked by a unique constraint** on `(vendor, bill_number, date, amount)`, so two identical bills cannot both be saved, even if they arrive together.
-- **One decision per bill.** `decisions.bill_id` is unique. A resubmission replaces the earlier decision.
+- **One decision per bill.** `decisions.bill_id` is unique. A resubmission or a finance review replaces the earlier decision, and `audit_log` keeps both.
+- **The audit log stands alone.** It copies the claim details and has no foreign key, so it stays readable after claims are cleared.
 - **Limits are data.** The rule engine reads grade limits from `policy_rules` for every claim.
 - **Money is `DECIMAL(10,2)`,** which avoids floating-point rounding.
 

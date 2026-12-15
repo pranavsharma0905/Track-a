@@ -1,0 +1,967 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ClaimGuard AI</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238b5cf6' stroke-width='2'><path d='M12 3l8 3v6c0 5-3.5 8-8 9-4.500-1-8-4-8-9V6z'/><path d='M9 12l2 2 4-4'/></svg>">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <script src="https://cdn.tailwindcss.com/3.4.16"></script>
+  <script>
+    tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter', 'system-ui', 'sans-serif'] } } } };
+  </script>
+  <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.9/dist/cdn.min.js"></script>
+  <style>
+    [x-cloak] { display: none !important; }
+
+    html { background: #0a0a0f; color-scheme: dark; scrollbar-width: none; }
+    html::-webkit-scrollbar { display: none; }
+    body {
+      min-height: 100vh;
+      background:
+        radial-gradient(60rem 32rem at 15% -10%, rgba(99, 102, 241, .14), transparent 65%),
+        radial-gradient(50rem 30rem at 95% 5%, rgba(139, 92, 246, .11), transparent 65%);
+    }
+
+    .gradient-text {
+      background: linear-gradient(90deg, #6366f1, #a78bfa);
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+    }
+
+    .card {
+      background: rgba(139, 92, 246, .05);
+      border: 1px solid rgba(139, 92, 246, .2);
+      border-radius: 1rem;
+      -webkit-backdrop-filter: blur(16px);
+      backdrop-filter: blur(16px);
+      transition: border-color .3s ease, box-shadow .3s ease, transform .3s ease;
+    }
+    .card:hover { border-color: rgba(139, 92, 246, .38); box-shadow: 0 12px 40px -16px rgba(139, 92, 246, .35); }
+    .card-glow { box-shadow: 0 0 28px -10px rgba(139, 92, 246, .4); }
+    .card-glow:hover { transform: translateY(-2px); }
+
+    /* Border beam: a moving gradient shows through a 1px gap around the content. */
+    .beam {
+      --beam: #312e81, #6366f1, #8b5cf6, #a78bfa, #4c1d95, #312e81;
+      padding: 1px;
+      border-radius: 1.5rem;
+      background: linear-gradient(90deg, var(--beam));
+      background-size: 300% 100%;
+      animation: beam 4s linear infinite;
+    }
+    .beam > .beam-inner { border-radius: calc(1.5rem - 1px); background-color: #0c0b13; }
+    .beam-approve { --beam: #064e3b, #10b981, #6ee7b7, #10b981, #064e3b; }
+    .beam-reject { --beam: #7f1d1d, #ef4444, #fca5a5, #ef4444, #7f1d1d; }
+    .beam-needs_more_info { --beam: #78350f, #f59e0b, #fcd34d, #f59e0b, #78350f; }
+    .tint-approve { background-image: linear-gradient(135deg, rgba(16, 185, 129, .2), rgba(16, 185, 129, .04)); }
+    .tint-reject { background-image: linear-gradient(135deg, rgba(239, 68, 68, .2), rgba(239, 68, 68, .04)); }
+    .tint-needs_more_info { background-image: linear-gradient(135deg, rgba(245, 158, 11, .2), rgba(245, 158, 11, .04)); }
+    /* The gradient starts and ends on one colour, so moving one full period loops without a jump. */
+    @keyframes beam { from { background-position: 150% 0; } to { background-position: 0 0; } }
+
+    .role-card { --beam: #6366f1, #8b5cf6, #a78bfa, #4c1d95, #6366f1; animation-play-state: paused; transition: transform .3s ease, box-shadow .3s ease; }
+    .role-card:hover, .role-card:focus-visible { animation-play-state: running; transform: translateY(-4px); box-shadow: 0 24px 60px -24px rgba(139, 92, 246, .7); }
+    .role-card > .beam-inner {
+      background-color: rgba(14, 12, 24, .93);
+      background-image: linear-gradient(160deg, rgba(139, 92, 246, .16), rgba(139, 92, 246, .03) 60%);
+      -webkit-backdrop-filter: blur(16px);
+      backdrop-filter: blur(16px);
+    }
+
+    .slide-up { animation: slide-up .5s cubic-bezier(.16, 1, .3, 1) both; }
+    @keyframes slide-up { from { opacity: 0; transform: translateY(18px); } to { opacity: 1; transform: none; } }
+
+    .field {
+      width: 100%;
+      border-radius: .75rem;
+      border: 1px solid rgba(139, 92, 246, .2);
+      background-color: rgba(8, 7, 14, .8);
+      color: #f4f4f5;
+      transition: border-color .3s ease, box-shadow .3s ease;
+    }
+    .field::placeholder { color: #71717a; }
+    .field:hover { border-color: rgba(139, 92, 246, .4); }
+    .field:focus { outline: none; border-color: #8b5cf6; box-shadow: 0 0 0 3px rgba(139, 92, 246, .25); }
+
+    select.field:disabled { color: #a1a1aa; cursor: not-allowed; }
+    select.field {
+      appearance: none;
+      padding-right: 2.75rem;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%23a78bfa' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 8l4 4 4-4'/%3E%3C/svg%3E");
+      background-repeat: no-repeat;
+      background-position: right .9rem center;
+      background-size: 1.25rem;
+    }
+
+    .btn-quiet {
+      border: 1px solid rgba(139, 92, 246, .3);
+      border-radius: .625rem;
+      background: rgba(139, 92, 246, .08);
+      color: #ddd6fe;
+      font-weight: 500;
+      transition: background-color .3s ease, border-color .3s ease, opacity .3s ease;
+    }
+    .btn-quiet:hover:not(:disabled) { background: rgba(139, 92, 246, .2); border-color: rgba(139, 92, 246, .55); }
+    .btn-quiet[aria-pressed="true"] { background: rgba(139, 92, 246, .28); border-color: #8b5cf6; color: #fff; }
+    .btn-quiet:disabled { opacity: .5; cursor: not-allowed; }
+
+    dialog::backdrop { background: rgba(5, 5, 10, .75); -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); }
+
+    .btn-primary {
+      background: linear-gradient(90deg, #6366f1, #8b5cf6);
+      box-shadow: 0 8px 28px -10px rgba(139, 92, 246, .8);
+      transition: transform .3s ease, box-shadow .3s ease, opacity .3s ease;
+    }
+    .btn-primary:hover:not(:disabled) { transform: scale(1.02); box-shadow: 0 12px 36px -10px rgba(139, 92, 246, 1); }
+    @media (min-width: 1800px) { .btn-primary.w-full:hover:not(:disabled) { transform: scale(1.006); } }
+    .btn-primary:active:not(:disabled) { transform: scale(.99); }
+    .btn-primary:disabled { opacity: .6; cursor: not-allowed; }
+    button:focus-visible { outline: 2px solid #a78bfa; outline-offset: 3px; }
+
+    .table-scroll { scrollbar-width: thin; scrollbar-color: rgba(139, 92, 246, .35) transparent; }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+    }
+  </style>
+</head>
+
+<body class="font-sans text-zinc-200 antialiased" x-data="claimGuard()"
+  @dragover.window="if ($event.dataTransfer.types.includes('Files')) $event.preventDefault()"
+  @drop.window="if ($event.dataTransfer.types.includes('Files')) $event.preventDefault()">
+
+  <!-- Icons -->
+  <svg class="hidden" aria-hidden="true">
+    <symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.500l4.500 4.500L19 7.500"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4L2.800 19.500h18.400L12 4z"/><path d="M12 10v4M12 17h.01"/></symbol>
+    <symbol id="i-sparkle" viewBox="0 0 24 24" fill="currentColor"><path d="M10 3l1.900 5.100L17 10l-5.100 1.900L10 17l-1.900-5.100L3 10l5.100-1.900L10 3z"/><path d="M18.500 14l.9 2.600 2.600.9-2.600.9-.9 2.600-.9-2.600-2.600-.9 2.600-.9.9-2.600z"/></symbol>
+    <symbol id="i-user" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4.500 20.500a7.500 7.500 0 0115 0"/></symbol>
+    <symbol id="i-review" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4H7a2 2 0 00-2 2v13a2 2 0 002 2h10a2 2 0 002-2V6a2 2 0 00-2-2h-2"/><rect x="9" y="2.500" width="6" height="3.500" rx="1"/><path d="M9 13.500l2 2 4-4"/></symbol>
+    <symbol id="i-admin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h9M18 7h2M4 17h2M11 17h9"/><circle cx="15.500" cy="7" r="2.500"/><circle cx="8.500" cy="17" r="2.500"/></symbol>
+    <symbol id="i-doc" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3h7l5 5v13H7a2 2 0 01-2-2V5a2 2 0 012-2z"/><path d="M14 3v5h5M9 13h6M9 17h4"/></symbol>
+  </svg>
+
+  <div class="flex min-h-screen w-full max-w-full flex-col px-4 py-6 md:px-6">
+
+    <!-- Top bar -->
+    <header x-show="user" x-cloak class="mb-6 flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
+      <h1 class="gradient-text text-2xl font-bold tracking-tight">ClaimGuard AI</h1>
+      <div class="flex flex-wrap items-center gap-2 text-sm sm:gap-3">
+        <span class="flex items-center gap-2" role="status">
+          <span class="relative flex h-2 w-2">
+            <span class="absolute inline-flex h-full w-full rounded-full" :class="online ? 'animate-ping bg-emerald-400 opacity-75' : ''"></span>
+            <span class="relative inline-flex h-2 w-2 rounded-full" :class="online ? 'bg-emerald-400' : 'bg-red-400'"></span>
+          </span>
+          <span class="font-medium" :class="online ? 'text-emerald-300' : 'text-red-300'" x-text="online ? 'Live' : 'Offline'">Live</span>
+        </span>
+        <span class="hidden rounded-full border border-white/10 bg-white/5 px-2.5 py-1 text-xs font-medium text-zinc-400 sm:inline">v1.0.0</span>
+        <span class="flex items-center gap-1.5 font-medium text-zinc-200">
+          <svg class="h-4 w-4 text-violet-300" aria-hidden="true"><use href="#i-user"/></svg>
+          <span class="sr-only">Logged in as</span><span x-text="user?.name"></span>
+        </span>
+        <button type="button" x-show="role" class="btn-quiet px-3 py-1.5 text-xs" @click="switchRole()">Switch role</button>
+        <button type="button" class="btn-quiet px-3 py-1.5 text-xs" @click="logout()">Logout</button>
+      </div>
+    </header>
+
+    <!-- Login -->
+    <main x-show="!user" x-cloak class="flex grow flex-col items-center justify-center py-10">
+      <svg class="h-14 w-14" viewBox="0 0 24 24" fill="none" stroke="url(#shield)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <defs><linearGradient id="shield" x1="4" y1="3" x2="20" y2="21" gradientUnits="userSpaceOnUse"><stop stop-color="#6366f1"/><stop offset="1" stop-color="#a78bfa"/></linearGradient></defs>
+        <path d="M12 3l8 3v6c0 5-3.500 8-8 9-4.500-1-8-4-8-9V6z"/><path d="M9 12l2 2 4-4"/>
+      </svg>
+      <h1 class="gradient-text mt-4 text-4xl font-bold tracking-tight">ClaimGuard AI</h1>
+      <p class="mt-2 text-center text-zinc-400">Expense claims checked against company policy</p>
+
+      <div class="beam mt-8 w-full max-w-md" style="box-shadow: 0 32px 80px -32px rgba(139, 92, 246, .6)">
+        <form class="beam-inner space-y-5 p-6 sm:p-8" style="background-image: linear-gradient(160deg, rgba(139, 92, 246, .12), transparent 60%)" @submit.prevent="login()">
+          <div>
+            <label for="username" class="mb-2 block text-sm font-medium text-zinc-300">Username</label>
+            <input id="username" x-ref="username" x-model="username" type="text" required autocomplete="username" autocapitalize="none" spellcheck="false"
+              class="field px-4 py-3 text-sm" :aria-invalid="!!loginError" aria-describedby="login-error" @input="loginError = ''">
+          </div>
+          <div>
+            <label for="password" class="mb-2 block text-sm font-medium text-zinc-300">Password</label>
+            <input id="password" x-ref="password" x-model="password" type="password" required autocomplete="current-password"
+              class="field px-4 py-3 text-sm" :aria-invalid="!!loginError" aria-describedby="login-error" @input="loginError = ''">
+          </div>
+          <p id="login-error" x-show="loginError" x-text="loginError" role="alert" class="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-200"></p>
+          <button type="submit" class="btn-primary w-full rounded-xl px-5 py-3.5 text-sm font-semibold text-white">Log in</button>
+        </form>
+      </div>
+    </main>
+
+    <!-- Role selection -->
+    <main x-show="user && !role" x-cloak class="flex grow flex-col items-center justify-center py-12">
+      <h2 class="text-center text-3xl font-bold tracking-tight text-white sm:text-4xl">Choose your role</h2>
+      <p class="mt-3 text-center text-zinc-400">Each role opens its own dashboard.</p>
+      <div class="mt-10 grid w-full gap-6 md:grid-cols-3">
+        <template x-for="(r, id) in roles" :key="id">
+          <button type="button" class="beam role-card text-left" @click="chooseRole(id)">
+            <span class="beam-inner flex h-full flex-col p-7">
+              <span class="flex h-14 w-14 items-center justify-center rounded-2xl bg-violet-500/15 text-violet-300">
+                <svg class="h-7 w-7" aria-hidden="true"><use :href="r.icon"/></svg>
+              </span>
+              <span class="mt-6 text-lg font-semibold text-white" x-text="r.name"></span>
+              <span class="mt-2 text-sm leading-relaxed text-zinc-400" x-text="r.description"></span>
+            </span>
+          </button>
+        </template>
+      </div>
+    </main>
+
+    <!-- Dashboard -->
+    <div class="beam" x-show="user && role" x-cloak>
+      <main class="beam-inner space-y-6 p-4 sm:p-6 lg:p-8">
+
+        <h2 class="text-xl font-semibold text-white" x-text="role ? `${roles[role].name} dashboard` : ''"></h2>
+
+        <!-- Stats -->
+        <section class="grid gap-6 sm:grid-cols-2" aria-label="Statistics">
+          <div class="card card-glow p-5">
+            <p class="text-sm text-zinc-400" x-text="role === 'employee' ? 'My claims' : 'Claims processed'"></p>
+            <p class="mt-1 text-3xl font-semibold tabular-nums text-white" x-text="claims === null ? '–' : claims.length"></p>
+          </div>
+          <div class="card card-glow p-5">
+            <p class="text-sm text-zinc-400">Accuracy</p>
+            <p class="mt-1 flex flex-wrap items-baseline gap-x-3">
+              <span class="text-3xl font-semibold tabular-nums text-white">93.3%</span>
+              <span class="text-sm text-zinc-400">28 of 30 sealed test claims</span>
+            </p>
+          </div>
+        </section>
+
+        <!-- Administrator tabs -->
+        <nav x-show="role === 'administrator'" class="flex flex-wrap gap-2" aria-label="Administrator sections">
+          <template x-for="(name, id) in tabs" :key="id">
+            <button type="button" class="btn-quiet px-4 py-2 text-sm" :aria-pressed="tab === id" @click="openTab(id)" x-text="name"></button>
+          </template>
+        </nav>
+
+        <div class="grid gap-6 lg:grid-cols-2" x-show="isSubmitView()">
+
+          <!-- New claim -->
+          <section class="card self-start p-5 sm:p-6" aria-labelledby="new-claim">
+            <h2 id="new-claim" class="text-lg font-semibold text-white">New claim</h2>
+
+            <form class="mt-5 space-y-5" @submit.prevent="analyze()">
+              <div>
+              <label
+                class="flex cursor-pointer flex-col items-center rounded-xl border-2 border-dashed px-4 py-6 text-center transition duration-300 focus-within:border-violet-400 hover:border-violet-400/60 hover:bg-violet-500/5"
+                :class="dragging ? 'border-violet-400 bg-violet-500/10' : 'border-violet-500/25'"
+                @dragover.prevent="dragging = true"
+                @dragleave="if (!$el.contains($event.relatedTarget)) dragging = false"
+                @drop.prevent="dragging = false; loadFile($event.dataTransfer.files[0])">
+                <svg class="h-10 w-10" viewBox="0 0 24 24" fill="none" stroke="url(#cloud)" stroke-width="1.500" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <defs><linearGradient id="cloud" x1="2" y1="4" x2="22" y2="20" gradientUnits="userSpaceOnUse"><stop stop-color="#6366f1"/><stop offset="1" stop-color="#a78bfa"/></linearGradient></defs>
+                  <path d="M7 18a4.500 4.500 0 01-.6-8.960A6 6 0 0118 10.500a3.800 3.800 0 01-.5 7.500"/><path d="M12 20v-8M9 14.500l3-3 3 3"/>
+                </svg>
+                <span class="mt-2 max-w-full truncate text-sm font-medium text-zinc-200" aria-live="polite">
+                  <span x-show="reading" x-cloak>Reading file...</span>
+                  <span x-show="!reading && fileName" x-cloak x-text="`Loaded ${fileName}`"></span>
+                  <span x-show="!reading && !fileName">Drop a bill here or <span class="text-violet-300">browse</span></span>
+                </span>
+                <span class="mt-1 text-xs text-zinc-400" x-text="fileName ? 'Check the text below, then analyze it' : 'PDF or .txt, or paste the bill text below'"></span>
+                <input id="bill-file" type="file" accept=".pdf,.txt,application/pdf,text/plain" class="sr-only" :disabled="loading || reading"
+                  @change="loadFile($event.target.files[0]); $event.target.value = ''">
+              </label>
+              <p x-show="fileError" x-cloak x-text="fileError" role="alert" class="mt-3 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-200"></p>
+              </div>
+
+              <div>
+                <label for="bill" class="mb-2 block text-sm font-medium text-zinc-300">Bill text</label>
+                <textarea id="bill" x-ref="bill" class="field resize-none px-4 py-3 text-sm leading-relaxed" rows="8" maxlength="20000" required
+                  x-model="billText"
+                  placeholder="Bill from Ola Cabs&#10;Bill No: OLA-2026-0028&#10;Date: 2026-12-10&#10;Amount: Rs. 460&#10;GST No: 06TGESJ16344I3&#10;Purpose: Airport drop"></textarea>
+              </div>
+
+              <div>
+                <label for="employee" class="mb-2 block text-sm font-medium text-zinc-300">Employee</label>
+                <select id="employee" class="field py-3 pl-4 text-sm" x-model.number="employeeId" :disabled="loading || (role === 'employee' && !!user?.employeeId)" @change="changeEmployee()">
+                  <template x-for="e in employees" :key="e.id">
+                    <option :value="e.id" x-text="`${e.name} (${e.grade})`"></option>
+                  </template>
+                </select>
+              </div>
+
+              <button type="submit" class="btn-primary flex w-full items-center justify-center gap-2 rounded-xl px-5 py-3.5 text-sm font-semibold text-white" :disabled="loading || reading || !billText.trim()">
+                <svg x-show="!loading" class="h-5 w-5" aria-hidden="true"><use href="#i-sparkle"/></svg>
+                <span x-show="loading" x-cloak class="h-5 w-5 animate-spin rounded-full border-2 border-white/30 border-t-white"></span>
+                <span x-text="loading ? 'Processing...' : 'Analyze claim'">Analyze claim</span>
+              </button>
+
+              <p x-show="error" x-cloak x-text="error" role="alert" class="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-200"></p>
+            </form>
+          </section>
+
+          <!-- Result -->
+          <section x-ref="result" aria-label="Result" aria-live="polite" class="scroll-mt-6">
+            <div x-show="!result" class="flex min-h-[20rem] flex-col items-center justify-center rounded-2xl border border-dashed border-violet-500/15 p-8 text-center lg:h-full">
+              <svg x-show="!loading" class="h-10 w-10 text-violet-400/40" aria-hidden="true"><use href="#i-doc"/></svg>
+              <span x-show="loading" x-cloak class="h-10 w-10 animate-spin rounded-full border-2 border-violet-500/20 border-t-violet-400"></span>
+              <p class="mt-4 text-sm text-zinc-400" x-text="loading ? 'Reading the bill and checking policy...' : 'The decision will appear here'"></p>
+            </div>
+
+            <template x-if="result">
+              <div class="grid items-start gap-5 min-[1800px]:grid-cols-2">
+                <h2 class="sr-only">Result</h2>
+
+                <!-- Decision -->
+                <div class="beam slide-up min-[1800px]:col-span-2" :class="`beam-${result.decision}`">
+                  <div class="beam-inner flex items-start gap-5 p-6" :class="`tint-${result.decision}`">
+                    <span class="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl" :class="status(result.decision).icon">
+                      <svg class="h-8 w-8" aria-hidden="true"><use :href="status(result.decision).symbol"/></svg>
+                    </span>
+                    <div class="min-w-0">
+                      <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+                        <p class="text-2xl font-bold tracking-tight" :class="status(result.decision).text" x-text="status(result.decision).label"></p>
+                        <span x-show="result.rule_number" class="rounded-full border border-white/10 bg-white/5 px-2.5 py-0.5 text-xs font-medium text-zinc-200" x-text="`Rule ${result.rule_number}`"></span>
+                      </div>
+                      <p class="mt-2 break-words text-sm leading-relaxed text-zinc-300" x-text="reasonText()"></p>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Extracted data -->
+                <div class="card slide-up p-5" style="animation-delay: .1s">
+                  <h3 class="text-sm font-semibold text-white">Extracted data</h3>
+                  <dl class="mt-3 divide-y divide-white/5 text-sm">
+                    <template x-for="row in extractedRows()" :key="row.label">
+                      <div class="flex items-center justify-between gap-6 py-2.5">
+                        <dt class="shrink-0 text-zinc-400" x-text="row.label"></dt>
+                        <dd class="min-w-0 break-words text-right font-medium"
+                          :class="row.pill ? `rounded-full px-2.5 py-0.5 text-xs capitalize ${row.pill}` : (row.value ? 'text-zinc-100' : 'font-normal text-zinc-500')"
+                          x-text="row.value || 'Not found'"></dd>
+                      </div>
+                    </template>
+                  </dl>
+                </div>
+
+                <!-- Audit trail -->
+                <div class="card slide-up p-5" style="animation-delay: .2s">
+                  <h3 class="text-sm font-semibold text-white">Audit trail</h3>
+                  <ol class="mt-3 space-y-2.5 font-mono text-xs">
+                    <template x-for="(step, i) in auditSteps()" :key="step.label">
+                      <li class="slide-up flex items-start gap-3" :style="`animation-delay: ${0.35 + i * 0.15}s`">
+                        <time class="shrink-0 py-0.5 text-zinc-500" x-text="result.receivedAt"></time>
+                        <span class="w-14 shrink-0 rounded px-1.5 py-0.5 text-center font-semibold" :class="step.color" x-text="step.label"></span>
+                        <span class="min-w-0 break-words py-0.5 text-zinc-300" x-text="step.text"></span>
+                      </li>
+                    </template>
+                  </ol>
+                </div>
+              </div>
+            </template>
+          </section>
+        </div>
+
+        <!-- Claims -->
+        <section class="card overflow-hidden" aria-labelledby="history" x-show="role !== 'administrator' || tab === 'claims' || tab === 'submit'">
+          <div class="flex flex-wrap items-center justify-between gap-3 px-5 pb-4 pt-5 sm:px-6">
+            <h2 id="history" class="text-lg font-semibold text-white" x-text="isSubmitView() ? `History for ${employeeName()}` : 'All claims'"></h2>
+            <div x-show="!isSubmitView()" class="flex flex-wrap gap-2" role="group" aria-label="Filter by status">
+              <template x-for="(name, id) in filters" :key="id">
+                <button type="button" class="btn-quiet px-3 py-1.5 text-xs" :aria-pressed="filter === id" @click="filter = id" x-text="name"></button>
+              </template>
+            </div>
+          </div>
+          <div class="table-scroll max-h-[28rem] overflow-auto" tabindex="0" aria-labelledby="history">
+            <table class="w-full whitespace-nowrap text-left text-sm">
+              <thead class="sticky top-0 z-10 bg-[#13111d] text-xs text-zinc-400">
+                <tr>
+                  <th scope="col" class="px-5 py-3 font-medium sm:px-6">Claim</th>
+                  <th scope="col" class="px-4 py-3 font-medium">Employee</th>
+                  <th scope="col" class="px-4 py-3 font-medium">Vendor</th>
+                  <th scope="col" class="px-4 py-3 font-medium">Bill date</th>
+                  <th scope="col" class="px-4 py-3 font-medium">Category</th>
+                  <th scope="col" class="px-4 py-3 text-right font-medium">Amount</th>
+                  <th scope="col" class="px-4 py-3 font-medium">Status</th>
+                  <th scope="col" class="px-5 py-3 font-medium sm:px-6">Rule</th>
+                  <th scope="col" x-show="canReview()" class="px-5 py-3 sm:px-6"><span class="sr-only">Review</span></th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-white/5">
+                <template x-for="c in visibleClaims()" :key="c.id">
+                  <tr class="transition-colors duration-300 hover:bg-violet-500/5" :title="c.reason">
+                    <td class="px-5 py-3 tabular-nums text-zinc-400 sm:px-6" x-text="`#${c.id}`"></td>
+                    <td class="px-4 py-3 text-zinc-200"><span x-text="c.employee_name"></span> <span class="text-zinc-500" x-text="c.employee_grade"></span></td>
+                    <td class="max-w-[14rem] truncate px-4 py-3 text-zinc-200" x-text="c.vendor"></td>
+                    <td class="px-4 py-3 tabular-nums text-zinc-400" x-text="formatDate(c.date)"></td>
+                    <td class="px-4 py-3"><span class="rounded-full px-2.5 py-0.5 text-xs font-medium capitalize" :class="categoryPill(c.category)" x-text="c.category"></span></td>
+                    <td class="px-4 py-3 text-right font-medium tabular-nums text-zinc-100" x-text="formatAmount(c.amount)"></td>
+                    <td class="px-4 py-3"><span class="rounded-full border px-2.5 py-0.5 text-xs font-medium" :class="status(c.decision).pill" x-text="status(c.decision).label"></span>
+                      <span x-show="c.decided_by && c.decided_by !== 'system'" class="ml-1.5 text-xs text-violet-300">Reviewed</span></td>
+                    <td class="px-5 py-3 tabular-nums text-zinc-400 sm:px-6" x-text="c.rule_number ? `Rule ${c.rule_number}` : '–'"></td>
+                    <td x-show="canReview()" class="px-5 py-2 text-right sm:px-6">
+                      <button type="button" class="btn-quiet px-3 py-1.5 text-xs" :aria-label="`Review claim ${c.id}`" @click="openReview(c)">Review</button>
+                    </td>
+                  </tr>
+                </template>
+              </tbody>
+            </table>
+            <p x-show="!visibleClaims().length" class="px-6 py-12 text-center text-sm text-zinc-400" x-text="emptyText()"></p>
+          </div>
+        </section>
+
+        <!-- Policy rules -->
+        <section class="card overflow-hidden" aria-labelledby="policies" x-show="role === 'administrator' && tab === 'policies'">
+          <div class="px-5 pb-4 pt-5 sm:px-6">
+            <h2 id="policies" class="text-lg font-semibold text-white">Policy rules</h2>
+            <p class="mt-1 text-sm text-zinc-400">New limits apply from the next claim. Past decisions do not change.</p>
+          </div>
+          <p x-show="adminError" x-text="adminError" role="alert" class="mx-5 mb-4 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-200 sm:mx-6"></p>
+          <div class="table-scroll overflow-x-auto" tabindex="0" aria-labelledby="policies">
+            <table class="w-full text-left text-sm">
+              <thead class="bg-[#13111d] text-xs text-zinc-400">
+                <tr>
+                  <th scope="col" class="px-5 py-3 font-medium sm:px-6">Rule</th>
+                  <th scope="col" class="px-4 py-3 font-medium">Name</th>
+                  <th scope="col" class="px-4 py-3 font-medium">Applies to</th>
+                  <th scope="col" class="px-4 py-3 text-right font-medium">L1</th>
+                  <th scope="col" class="px-4 py-3 text-right font-medium">L2</th>
+                  <th scope="col" class="px-4 py-3 text-right font-medium">L3</th>
+                  <th scope="col" class="px-5 py-3 sm:px-6"><span class="sr-only">Edit</span></th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-white/5">
+                <template x-for="p in policies || []" :key="p.rule_number">
+                  <tr class="transition-colors duration-300 hover:bg-violet-500/5">
+                    <td class="px-5 py-3 tabular-nums text-zinc-400 sm:px-6" x-text="p.rule_number"></td>
+                    <td class="min-w-[14rem] px-4 py-3 text-zinc-100" x-text="p.title"></td>
+                    <td class="px-4 py-3"><span class="rounded-full px-2.5 py-0.5 text-xs font-medium capitalize" :class="categoryPill(p.category)" x-text="p.category"></span></td>
+                    <template x-for="level in ['l1_limit', 'l2_limit', 'l3_limit']" :key="level">
+                      <td class="whitespace-nowrap px-4 py-2 text-right tabular-nums text-zinc-100">
+                        <span x-show="editing !== p.rule_number" x-text="formatLimit(p, level)"></span>
+                        <template x-if="editing === p.rule_number">
+                          <input type="number" min="1" :step="p.rule_number === 12 ? 1 : 0.01" x-model="draft[level]"
+                            class="field w-28 px-2.5 py-1.5 text-right text-sm" :aria-label="`${level.slice(0, 2).toUpperCase()} limit for rule ${p.rule_number}`"
+                            @keydown.enter="savePolicy(p)" @keydown.escape="editing = null">
+                        </template>
+                      </td>
+                    </template>
+                    <td class="whitespace-nowrap px-5 py-2 text-right sm:px-6">
+                      <button type="button" x-show="hasLimits(p) && editing !== p.rule_number" class="btn-quiet px-3 py-1.5 text-xs" :aria-label="`Edit rule ${p.rule_number}`" @click="editPolicy(p)">Edit</button>
+                      <span x-show="editing === p.rule_number" class="inline-flex gap-2">
+                        <button type="button" class="btn-quiet px-3 py-1.5 text-xs" @click="editing = null; adminError = ''">Cancel</button>
+                        <button type="button" class="btn-primary rounded-[.625rem] px-3 py-1.5 text-xs font-semibold text-white" :disabled="saving" @click="savePolicy(p)">Save</button>
+                      </span>
+                    </td>
+                  </tr>
+                </template>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- Audit log -->
+        <section class="card overflow-hidden" aria-labelledby="audit" x-show="role === 'administrator' && tab === 'audit'">
+          <div class="px-5 pb-4 pt-5 sm:px-6">
+            <h2 id="audit" class="text-lg font-semibold text-white">Audit log</h2>
+            <p class="mt-1 text-sm text-zinc-400">Every saved decision, including ones a reviewer later replaced.</p>
+          </div>
+          <div class="table-scroll max-h-[36rem] overflow-auto" tabindex="0" aria-labelledby="audit">
+            <table class="w-full text-left text-sm">
+              <thead class="sticky top-0 z-10 bg-[#13111d] text-xs text-zinc-400">
+                <tr>
+                  <th scope="col" class="px-5 py-3 font-medium sm:px-6">Time</th>
+                  <th scope="col" class="px-4 py-3 font-medium">Claim</th>
+                  <th scope="col" class="px-4 py-3 font-medium">Employee</th>
+                  <th scope="col" class="px-4 py-3 font-medium">Decided by</th>
+                  <th scope="col" class="px-4 py-3 font-medium">Decision</th>
+                  <th scope="col" class="px-5 py-3 font-medium sm:px-6">Reason</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-white/5">
+                <template x-for="a in audit || []" :key="a.id">
+                  <tr class="align-top transition-colors duration-300 hover:bg-violet-500/5">
+                    <td class="whitespace-nowrap px-5 py-3 font-mono text-xs leading-5 text-zinc-400 sm:px-6" x-text="formatTime(a.created_at)"></td>
+                    <td class="whitespace-nowrap px-4 py-3 text-zinc-200"><span x-text="`#${a.claim_id}`"></span> <span class="text-zinc-400" x-text="`${a.vendor}, ${formatAmount(a.amount)}`"></span></td>
+                    <td class="whitespace-nowrap px-4 py-3 text-zinc-200" x-text="a.employee_name"></td>
+                    <td class="whitespace-nowrap px-4 py-3" :class="a.decided_by === 'system' ? 'text-zinc-400' : 'text-violet-300'" x-text="a.decided_by === 'system' ? 'System' : roles[a.decided_by].name"></td>
+                    <td class="whitespace-nowrap px-4 py-3">
+                      <span class="rounded-full border px-2.5 py-0.5 text-xs font-medium" :class="status(a.decision).pill" x-text="status(a.decision).label"></span>
+                      <span x-show="a.previous_decision" class="mt-1 block text-xs text-zinc-400" x-text="`Was: ${status(a.previous_decision).label.toLowerCase()}`"></span>
+                    </td>
+                    <td class="min-w-[18rem] break-words px-5 py-3 text-zinc-300 sm:px-6" x-text="a.reason"></td>
+                  </tr>
+                </template>
+              </tbody>
+            </table>
+            <p x-show="!audit || !audit.length" class="px-6 py-12 text-center text-sm text-zinc-400" x-text="!online ? 'The audit log could not be loaded. Check that the server is running.' : audit ? 'No decisions yet.' : 'Loading audit log...'"></p>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- Review dialog -->
+  <dialog x-ref="dialog" class="w-[min(36rem,calc(100vw-2rem))] rounded-3xl bg-transparent p-0 text-zinc-200" aria-labelledby="review-title" @close="reviewing = null">
+    <div class="beam">
+      <form class="beam-inner p-6" @submit.prevent>
+        <template x-if="reviewing">
+          <div>
+            <h2 id="review-title" class="text-lg font-semibold text-white" x-text="`Review claim #${reviewing.id}`"></h2>
+            <p class="mt-1 text-sm text-zinc-400" x-text="`${reviewing.employee_name} (${reviewing.employee_grade}), ${reviewing.vendor}, ${formatAmount(reviewing.amount)}, ${formatDate(reviewing.date)}`"></p>
+            <div class="mt-5 rounded-xl border border-white/10 bg-white/5 p-4 text-sm">
+              <p><span class="text-zinc-400">Current decision:</span> <span class="font-medium" :class="status(reviewing.decision).text" x-text="status(reviewing.decision).label"></span></p>
+              <p class="mt-1.5 break-words text-zinc-300" x-text="reviewing.reason"></p>
+            </div>
+            <details class="mt-4 text-sm">
+              <summary class="cursor-pointer text-violet-300">Show bill text</summary>
+              <pre class="table-scroll mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-xl bg-black/40 p-4 font-mono text-xs text-zinc-300" x-text="reviewing.raw_text"></pre>
+            </details>
+            <label for="reason" class="mb-2 mt-5 block text-sm font-medium text-zinc-300">Reason for your decision</label>
+            <textarea id="reason" x-model="reviewReason" rows="3" maxlength="1000" class="field resize-none px-4 py-3 text-sm" autofocus></textarea>
+            <p x-show="reviewError" x-text="reviewError" role="alert" class="mt-3 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-200"></p>
+            <div class="mt-5 flex flex-wrap justify-end gap-3 text-sm">
+              <button type="button" class="btn-quiet mr-auto px-4 py-2.5" @click="$refs.dialog.close()">Cancel</button>
+              <button type="button" class="rounded-xl border border-red-500/40 bg-red-500/15 px-5 py-2.5 font-semibold text-red-200 transition duration-300 hover:bg-red-500/25 disabled:cursor-not-allowed disabled:opacity-50" :disabled="saving || !reviewReason.trim()" @click="submitReview('reject')">Reject</button>
+              <button type="button" class="rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-5 py-2.5 font-semibold text-emerald-200 transition duration-300 hover:bg-emerald-500/25 disabled:cursor-not-allowed disabled:opacity-50" :disabled="saving || !reviewReason.trim()" @click="submitReview('approve')">Approve</button>
+            </div>
+          </div>
+        </template>
+      </form>
+    </div>
+  </dialog>
+
+  <script>
+    // This page is served by the backend, so "" means http://localhost:8000 in local use.
+    const API = '';
+
+    const STATUS = {
+      approve: {
+        label: 'Approved', symbol: '#i-check', text: 'text-emerald-300', icon: 'bg-emerald-500/20 text-emerald-300',
+        pill: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300', tag: 'bg-emerald-500/15 text-emerald-300',
+      },
+      reject: {
+        label: 'Rejected', symbol: '#i-x', text: 'text-red-300', icon: 'bg-red-500/20 text-red-300',
+        pill: 'border-red-500/30 bg-red-500/10 text-red-300', tag: 'bg-red-500/15 text-red-300',
+      },
+      needs_more_info: {
+        label: 'Needs more info', symbol: '#i-alert', text: 'text-amber-300', icon: 'bg-amber-500/20 text-amber-300',
+        pill: 'border-amber-500/30 bg-amber-500/10 text-amber-300', tag: 'bg-amber-500/15 text-amber-300',
+      },
+    };
+    const NO_DECISION = { label: 'No decision', pill: 'border-zinc-500/30 bg-zinc-500/10 text-zinc-300' };
+
+    const CATEGORY_PILLS = {
+      meal: 'bg-orange-500/15 text-orange-300',
+      cab: 'bg-sky-500/15 text-sky-300',
+      hotel: 'bg-fuchsia-500/15 text-fuchsia-300',
+      train: 'bg-teal-500/15 text-teal-300',
+      health: 'bg-rose-500/15 text-rose-300',
+    };
+
+    const ROLES = {
+      employee: { name: 'Employee', icon: '#i-user', description: 'Submit expense claims and follow the decisions on your own claims.' },
+      finance_reviewer: { name: 'Finance Reviewer', icon: '#i-review', description: 'See every claim, and approve or reject it with a reason.' },
+      administrator: { name: 'Administrator', icon: '#i-admin', description: 'Submit claims for anyone, review every claim, adjust policy limits and read the audit log.' },
+    };
+
+    // The rules whose limits the backend reads from the database.
+    const LIMIT_RULES = [1, 4, 5, 8, 9, 12];
+
+    const EMPLOYEES = [
+      [1, 'Priya Sharma', 'L1'], [2, 'Rahul Verma', 'L1'], [3, 'Ananya Reddy', 'L1'], [4, 'Karthik Nair', 'L1'],
+      [5, 'Sneha Patel', 'L1'], [6, 'Arjun Das', 'L1'], [7, 'Meera Iyer', 'L1'], [8, 'Vikram Singh', 'L2'],
+      [9, 'Deepa Menon', 'L2'], [10, 'Amit Kumar', 'L2'], [11, 'Kavitha Rajan', 'L2'], [12, 'Suresh Pillai', 'L2'],
+      [13, 'Rajesh Krishnan', 'L3'], [14, 'Sunita Joshi', 'L3'], [15, 'Mohan Rao', 'L3'],
+    ].map(([id, name, grade]) => ({ id, name, grade }));
+
+    // Demo login only. Anyone can read these in the page source, and the API does
+    // not check them, so neither the login nor the roles protect any data.
+    const DEMO_PASSWORD = 'pass123';
+    const USERS = {
+      reviewer1: { name: 'Reviewer 1', role: 'finance_reviewer' },
+      reviewer2: { name: 'Reviewer 2', role: 'finance_reviewer' },
+      admin1: { name: 'Admin 1', role: 'administrator' },
+    };
+    for (const { id, name } of EMPLOYEES.slice(0, 7)) {
+      USERS[`employee${id}`] = { name, role: 'employee', employeeId: id };
+    }
+
+    const MAX_FILE_BYTES = 10 * 1024 * 1024;
+    const MAX_BILL_CHARS = 20000; // the API's limit
+    const PDFJS = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/';
+
+    class FileError extends Error {} // its message is written for the user
+
+    async function readPdf(file) {
+      let pdfjs;
+      try {
+        pdfjs = await import(`${PDFJS}pdf.min.mjs`); // loaded only when a PDF is first used
+      } catch {
+        throw new FileError('The PDF reader could not be loaded. Check your connection, or paste the bill text instead.');
+      }
+      pdfjs.GlobalWorkerOptions.workerSrc = `${PDFJS}pdf.worker.min.mjs`;
+      const task = pdfjs.getDocument({ data: await file.arrayBuffer() });
+      try {
+        const pdf = await task.promise;
+        const pages = [];
+        for (let n = 1; n <= pdf.numPages; n++) {
+          const { items } = await (await pdf.getPage(n)).getTextContent();
+          pages.push(items.map((item) => item.str + (item.hasEOL ? '\n' : '')).join(''));
+          if (pages.join('').length > MAX_BILL_CHARS) break; // already too long to be one bill
+        }
+        return pages.join('\n');
+      } catch (e) {
+        throw new FileError(e.name === 'PasswordException'
+          ? 'This PDF is password protected. Paste the bill text instead.'
+          : 'This PDF could not be read. Paste the bill text instead.');
+      } finally {
+        task.destroy();
+      }
+    }
+
+    async function readBill(file) {
+      const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
+      const isText = file.type === 'text/plain' || /\.txt$/i.test(file.name);
+      if (!isPdf && !isText) throw new FileError('Only PDF and .txt files can be read. For a photo, paste the bill text instead.');
+      if (file.size > MAX_FILE_BYTES) throw new FileError('This file is over 10 MB. Paste the bill text instead.');
+      const text = (isPdf ? await readPdf(file) : await file.text()).trim();
+      if (!text) {
+        throw new FileError(isPdf
+          ? 'No text found. This PDF looks like a scan, so paste the bill text instead.'
+          : 'This file is empty.');
+      }
+      // Cutting the text short could lose the total, so a long file is refused.
+      if (text.length > MAX_BILL_CHARS) throw new FileError('This file is too long to be a single bill. Paste only the bill text.');
+      return text;
+    }
+
+    function claimGuard() {
+      return {
+        user: null,
+        username: '',
+        password: '',
+        loginError: '',
+
+        roles: ROLES,
+        role: null,
+        session: 0, // goes up when the role or employee changes, so late responses are ignored
+
+        tabs: { claims: 'Claims', submit: 'Submit claim', policies: 'Policy rules', audit: 'Audit log' },
+        tab: 'claims',
+        filters: { all: 'All', needs_more_info: 'Needs more info', reject: 'Rejected', approve: 'Approved' },
+        filter: 'all',
+
+        policies: null,
+        audit: null,
+        editing: null,
+        draft: {},
+        adminError: '',
+
+        reviewing: null,
+        reviewReason: '',
+        reviewError: '',
+        saving: false,
+
+        employees: EMPLOYEES,
+        employeeId: 1,
+        billText: '',
+        claims: null,
+        result: null,
+        dragging: false,
+        reading: false,
+        fileName: '',
+        fileError: '',
+        loading: false,
+        online: true,
+        error: '',
+
+        init() {
+          const username = sessionStorage.getItem('username');
+          const role = sessionStorage.getItem('role');
+          if (Object.hasOwn(USERS, username)) {
+            this.startSession(username, Object.hasOwn(ROLES, role) ? role : null);
+          } else {
+            this.$nextTick(() => this.$refs.username.focus());
+          }
+        },
+
+        login() {
+          const username = this.username.trim().toLowerCase();
+          const valid = Object.hasOwn(USERS, username) && this.password === DEMO_PASSWORD;
+          this.password = '';
+          if (!valid) {
+            this.loginError = 'Incorrect username or password.';
+            this.$refs.password.focus();
+            return;
+          }
+          this.username = '';
+          this.loginError = '';
+          sessionStorage.setItem('username', username);
+          this.startSession(username, USERS[username].role);
+        },
+
+        startSession(username, role) {
+          this.user = USERS[username];
+          this.employeeId = this.user.employeeId || 1;
+          if (role) this.chooseRole(role);
+          else this.request('/health').catch(() => {}); // sets the Live indicator
+        },
+
+        logout() {
+          this.switchRole();
+          sessionStorage.removeItem('username');
+          this.user = null;
+          this.$nextTick(() => this.$refs.username.focus());
+        },
+
+        // Returns the response body, or throws an Error with a message for the user.
+        async request(path, method = 'GET', body = undefined) {
+          let response;
+          try {
+            response = await fetch(`${API}${path}`, {
+              method,
+              headers: body && { 'Content-Type': 'application/json' },
+              body: body && JSON.stringify(body),
+            });
+          } catch {
+            this.online = false;
+            throw new Error('Could not reach the server. Check that it is running, then try again.');
+          }
+          this.online = true;
+          const data = await response.json().catch(() => ({}));
+          if (response.ok) return data;
+          const detail = Array.isArray(data.detail) ? data.detail[0]?.msg : data.detail;
+          throw new Error(detail || 'Something went wrong. Please try again.');
+        },
+
+        chooseRole(role) {
+          this.reset();
+          this.role = role;
+          // Another role may have picked someone else in the employee list.
+          if (role === 'employee' && this.user.employeeId) this.employeeId = this.user.employeeId;
+          sessionStorage.setItem('role', role);
+          this.tab = 'claims';
+          this.filter = 'all';
+          window.scrollTo(0, 0);
+          this.loadClaims();
+        },
+
+        switchRole() {
+          this.reset();
+          this.role = null;
+          sessionStorage.removeItem('role');
+          this.billText = '';
+        },
+
+        changeEmployee() {
+          if (this.role === 'employee') {
+            this.reset();
+            this.loadClaims();
+          } else {
+            this.result = null; // an administrator already has everyone's claims
+            this.error = '';
+          }
+        },
+
+        isSubmitView() { return this.role === 'employee' || (this.role === 'administrator' && this.tab === 'submit'); },
+        canReview() { return this.role === 'finance_reviewer' || this.role === 'administrator'; },
+
+        reset() {
+          this.session++;
+          this.claims = this.policies = this.audit = this.result = this.editing = null;
+          this.loading = this.reading = false;
+          this.error = this.adminError = this.fileName = this.fileError = '';
+        },
+
+        employeeName() { return this.employees.find((e) => e.id === this.employeeId).name; },
+
+        async loadClaims() {
+          const session = this.session;
+          const query = this.role === 'employee' ? `role=employee&employee_id=${this.employeeId}` : `role=${this.role}`;
+          try {
+            const claims = await this.request(`/claims?${query}`);
+            if (session === this.session) this.claims = claims;
+          } catch { /* the Live indicator and the empty table show the problem */ }
+        },
+
+        visibleClaims() {
+          const claims = this.claims || [];
+          if (this.isSubmitView()) return claims.filter((c) => c.employee_id === this.employeeId);
+          return claims.filter((c) => this.filter === 'all' || c.decision === this.filter);
+        },
+
+        emptyText() {
+          if (!this.claims) return this.online ? 'Loading claims...' : 'Claims could not be loaded. Check that the server is running.';
+          if (this.isSubmitView()) return 'No claims yet. Analyze a bill to get started.';
+          return this.claims.length ? 'No claims with this status.' : 'No claims yet.';
+        },
+
+        async openTab(tab) {
+          this.tab = tab;
+          this.editing = null;
+          this.adminError = '';
+          const session = this.session;
+          try {
+            if (tab === 'claims' || tab === 'submit') await this.loadClaims();
+            if (tab === 'policies') {
+              const policies = await this.request('/policies');
+              if (session === this.session) this.policies = policies;
+            }
+            if (tab === 'audit') {
+              const audit = await this.request('/audit?role=administrator');
+              if (session === this.session) this.audit = audit;
+            }
+          } catch (e) {
+            this.adminError = e.message;
+          }
+        },
+
+        hasLimits(policy) { return LIMIT_RULES.includes(policy.rule_number); },
+
+        formatLimit(policy, level) {
+          if (!this.hasLimits(policy)) return '–';
+          return policy.rule_number === 12 ? `${policy[level]} days` : this.formatAmount(policy[level]);
+        },
+
+        editPolicy(policy) {
+          this.adminError = '';
+          this.draft = { l1_limit: policy.l1_limit, l2_limit: policy.l2_limit, l3_limit: policy.l3_limit };
+          this.editing = policy.rule_number;
+        },
+
+        async savePolicy(policy) {
+          if (this.saving) return;
+          this.adminError = '';
+          if (Object.values(this.draft).some((value) => !(Number(value) > 0))) {
+            this.adminError = 'Enter a limit above 0 for every grade.';
+            return;
+          }
+          this.saving = true;
+          try {
+            Object.assign(policy, await this.request(`/policies/${policy.rule_number}?role=administrator`, 'PUT', this.draft));
+            this.editing = null;
+          } catch (e) {
+            this.adminError = e.message;
+          }
+          this.saving = false;
+        },
+
+        openReview(claim) {
+          this.reviewing = claim;
+          this.reviewReason = '';
+          this.reviewError = '';
+          this.$nextTick(() => this.$refs.dialog.showModal());
+        },
+
+        async submitReview(decision) {
+          this.saving = true;
+          this.reviewError = '';
+          try {
+            await this.request(`/claims/${this.reviewing.id}/review?role=${this.role}`, 'POST', { decision, reason: this.reviewReason });
+            this.$refs.dialog.close();
+            await this.loadClaims();
+          } catch (e) {
+            this.reviewError = e.message;
+          }
+          this.saving = false;
+        },
+
+        async loadFile(file) {
+          if (!file || this.loading || this.reading) return;
+          const session = this.session;
+          this.reading = true;
+          this.fileName = this.fileError = '';
+          let text = '';
+          let error = '';
+          try {
+            text = await readBill(file);
+          } catch (e) {
+            error = e instanceof FileError ? e.message : 'This file could not be read. Paste the bill text instead.';
+          }
+          if (session !== this.session) return; // the user or role changed while reading
+          this.reading = false;
+          this.fileError = error;
+          if (text) {
+            this.billText = text;
+            this.fileName = file.name;
+          }
+        },
+
+        async analyze() {
+          if (this.loading || this.reading || !this.billText.trim()) return;
+          const session = this.session;
+          this.loading = true;
+          this.error = '';
+          this.result = null;
+          let result = null;
+          let error = '';
+          try {
+            result = await this.request('/claims/check', 'POST', { employee_id: this.employeeId, bill_text: this.billText });
+          } catch (e) {
+            error = e.message;
+          }
+          if (session !== this.session) return; // the role was switched while waiting
+          this.loading = false;
+          this.error = error;
+          if (result) {
+            this.result = { ...result, receivedAt: new Date().toLocaleTimeString('en-GB') };
+            if (window.innerWidth < 1024) this.$nextTick(() => this.$refs.result.scrollIntoView({ behavior: 'smooth' }));
+          }
+          await this.loadClaims();
+        },
+
+        status(decision) { return STATUS[decision] || NO_DECISION; },
+        categoryPill(category) { return CATEGORY_PILLS[category] || 'bg-zinc-500/15 text-zinc-300'; },
+
+        formatAmount(value) {
+          return Number(value).toLocaleString('en-IN', { style: 'currency', currency: 'INR' });
+        },
+        formatTime(value) {
+          return new Date(value).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+        },
+        formatDate(value) {
+          return new Date(`${value}T00:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+        },
+
+        extractedRows() {
+          const f = this.result.extracted_fields;
+          return [
+            { label: 'Vendor', value: f.vendor },
+            { label: 'Date', value: f.date && this.formatDate(f.date) },
+            { label: 'Amount', value: f.amount && this.formatAmount(f.amount) },
+            { label: 'Category', value: f.category, pill: f.category && this.categoryPill(f.category) },
+            { label: 'GST number', value: f.gst_number },
+            { label: 'Bill number', value: f.bill_number },
+            { label: 'Trip purpose', value: f.trip_purpose },
+          ];
+        },
+
+        // The rule number has its own badge, so "Rule 9 (GST number required): ..."
+        // is shown as "GST number required: ...".
+        reasonText() { return this.result.reason.replace(/^Rule \d+ \((.+?)\): /, '$1: '); },
+
+        // Built from the response. The API does not report step times, so every
+        // step shows the time the decision arrived.
+        auditSteps() {
+          const r = this.result;
+          const found = this.extractedRows().filter((row) => row.value).length;
+          const duplicate = r.rule_number === 11;
+          const saved = r.claim_id !== null;
+          return [
+            { label: 'PARSE', color: 'bg-blue-500/15 text-blue-300', text: `Found ${found} of 7 fields` },
+            {
+              label: 'DEDUP', color: 'bg-amber-500/15 text-amber-300',
+              text: duplicate ? 'Bill was already submitted' : saved ? 'No duplicate found' : 'Skipped, bill details need fixing first',
+            },
+            {
+              label: 'RULE', color: this.status(r.decision).tag,
+              text: r.rule_number ? `Rule ${r.rule_number}: ${this.status(r.decision).label.toLowerCase()}`
+                : saved ? 'All applicable rules passed' : 'Skipped, bill details need fixing first',
+            },
+            { label: 'SAVE', color: 'bg-zinc-500/15 text-zinc-300', text: saved ? `Saved as claim #${r.claim_id}` : 'Not saved' },
+          ];
+        },
+      };
+    }
+  </script>
+</body>
+</html>
