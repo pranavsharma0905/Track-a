@@ -1,3 +1,5 @@
+**Live demo:** https://claimguard-ai-n9n9.onrender.com/
+
 # ClaimGuard AI — Expense Claim Checker
 
 > ValueHealth AI hiring hackathon, Track A
@@ -58,7 +60,7 @@ Every account uses the password `pass123`.
 | `reviewer1`, `reviewer2` | Finance Reviewer | See all claims, approve or reject with a reason |
 | `admin1` | Administrator | All of the above for any employee, search the policy rules, edit their limits, read the audit log |
 
-To try it, log in as `employee1` and upload [samples/sample_bill.pdf](samples/sample_bill.pdf). It should be rejected under Rule 2, because the bill includes alcohol.
+[samples/sample_bills.md](samples/sample_bills.md) has five bills to paste, with the expected results. To try an upload, log in as `employee1` and upload [samples/sample_bill.pdf](samples/sample_bill.pdf). It should be rejected under Rule 2, because the bill includes alcohol.
 
 ### Tests
 
