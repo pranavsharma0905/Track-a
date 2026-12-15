@@ -14,6 +14,7 @@ Some endpoints take a `role` query parameter: `employee`, `finance_reviewer` or 
 | POST | [/claims/{id}/review](#post-claimsidreview) | Approve or reject a claim as a finance reviewer or administrator |
 | GET | [/audit](#get-audit) | List every decision ever saved |
 | GET | [/policies](#get-policies) | List the policy rules |
+| GET | [/policies/search](#get-policiessearch) | Search the policy rules |
 | PUT | [/policies/{rule_number}](#put-policiesrule_number) | Change a rule's limits |
 | GET | [/health](#get-health) | Health check |
 | GET | [/version](#get-version) | Commit and LLM model |
@@ -60,9 +61,15 @@ curl -X POST http://localhost:8000/claims/check \
     "train_class": null,
     "approval_reference": null
   },
-  "daily_total": 160.16
+  "daily_total": 160.16,
+  "retrieved_rules": [
+    {"rule_number": 11, "title": "Duplicate bill rejection", "matched": ["bill"]},
+    {"rule_number": 3, "title": "Cab time and purpose restriction", "matched": ["cab"]}
+  ]
 }
 ```
+
+`retrieved_rules` is shortened here.
 
 | Response field | Meaning |
 |---|---|
@@ -72,10 +79,11 @@ curl -X POST http://localhost:8000/claims/check \
 | `reason` | One-line explanation |
 | `extracted_fields` | What the LLM read. `amount` is a string, to keep it exact. |
 | `daily_total` | This claim plus the employee's approved claims in the same category on the same day. `null` if nothing was saved. |
+| `retrieved_rules` | Rules that full-text search chose for the engine to check, most relevant first. `matched` lists the search words found in the rule, and is empty if the safety net added it. The list is empty when the claim stopped before this step, for example as a duplicate. |
 
 ### Other outcomes
 
-These also return status 200. `extracted_fields` is left out here for brevity.
+These also return status 200. `extracted_fields` and `retrieved_rules` are left out here for brevity.
 
 Rejected under a rule:
 
@@ -240,6 +248,33 @@ curl http://localhost:8000/policies
   }
 ]
 ```
+
+## GET /policies/search
+
+Returns the rules whose text matches any word in `q`, most relevant first. `q` is required, up to 200 characters. Word forms match each other, so "reimbursed" finds "reimbursement". Synonyms do not.
+
+```bash
+curl 'http://localhost:8000/policies/search?q=hotel+approval'
+```
+
+This returns Rules 6, 5 and 12. The first is shown here.
+
+```json
+[
+  {
+    "rule_number": 6,
+    "category": "hotel",
+    "rule_text": "Prior approval needed for over-cap hotels (L1/L2 only)",
+    "l1_limit": null,
+    "l2_limit": null,
+    "l3_limit": null,
+    "rank": 0.06079271,
+    "title": "Prior approval for over-cap hotels"
+  }
+]
+```
+
+`rank` is only useful for comparing results of the same search. If nothing matches, the response is `[]`.
 
 ## PUT /policies/{rule_number}
 

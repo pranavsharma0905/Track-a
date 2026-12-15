@@ -85,7 +85,7 @@ docker compose down -v
 
 **Change the model.** Set `LLM_MODEL` in `.env`, then run `docker compose up -d` or restart the development server. `GET /version` shows the model in use.
 
-**Read the decision log.** Every decision is printed to the server's output on a line containing `decision claim_id=`.
+**Read the decision log.** Every decision is printed to the server's output on a line containing `decision claim_id=`. The line containing `rules claim_id=` shows which rules were retrieved for the claim and why.
 
 ## Troubleshooting
 

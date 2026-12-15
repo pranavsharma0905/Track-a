@@ -1,6 +1,6 @@
 # Data model
 
-PostgreSQL 16 with six tables. Five are defined in [database/schema.sql](../database/schema.sql). The server adds `audit_log` and the `decisions.decided_by` column at startup from [database/migrations](../database/migrations/001_audit_log.sql).
+PostgreSQL 16 with six tables. Five are defined in [database/schema.sql](../database/schema.sql). At startup the server runs the files in [database/migrations](../database/migrations), which add `audit_log`, `decisions.decided_by` and `policy_rules.search_vector`.
 
 ```mermaid
 erDiagram
@@ -14,6 +14,7 @@ erDiagram
     decimal l1_limit
     decimal l2_limit
     decimal l3_limit
+    tsvector search_vector
   }
   employees {
     int id PK
@@ -118,6 +119,7 @@ Only approved claims and the claim being checked are counted.
 | `idx_history_employee_date` | `claims_history(employee_id, date)` | One employee's claims on one day |
 | `idx_bills_employee_date` | `bills(employee_id, date)` | Daily and monthly totals |
 | `unique_bill` (from the constraint) | `bills(vendor, bill_number, date, amount)` | Blocking duplicates |
+| `idx_policy_rules_search` (GIN) | `policy_rules(search_vector)` | [Full-text search](#full-text-search-on-policy_rules) |
 
 | Query on 50,000 rows | Without index | With index | Pages read |
 |---|---:|---:|---:|
@@ -204,6 +206,109 @@ The index takes 608 kB; the table takes 4,224 kB.
 Before saving a bill, the application looks for the same bill in any letter case, using `lower(vendor)` and `lower(bill_number)`. The `unique_bill` index stores the original case, so this lookup cannot use it. On the same 50,000 rows it took 0.503 ms and read 155 pages, against 0.031 ms and 4 pages for an exact-case lookup through `unique_bill`.
 
 That is fast enough at this size. With many more bills, an index on `(lower(vendor), lower(bill_number), date, amount)` would help.
+
+## Full-text search on policy_rules
+
+When a claim is checked, the server searches the rule texts for the rules relevant to that bill. `GET /policies/search` runs the same kind of search for a person. **Search only chooses which rules the engine checks. The rule engine still makes every decision.**
+
+### How it works
+
+[Migration 003](../database/migrations/003_policy_search.sql) adds two things:
+
+```sql
+ALTER TABLE policy_rules ADD COLUMN search_vector tsvector
+    GENERATED ALWAYS AS (to_tsvector('english', rule_text)) STORED;
+
+CREATE INDEX idx_policy_rules_search ON policy_rules USING GIN (search_vector);
+```
+
+- **`tsvector`** is the rule text as a list of word stems with their positions. "No alcohol reimbursement" becomes `'alcohol':2 'reimburs':3`. Common words such as "no" are dropped. The column is generated, so PostgreSQL updates it whenever `rule_text` changes.
+- **The GIN index** maps each stem to the rows that contain it, like the index of a book. A search looks up its own words instead of reading every rule.
+- **`ts_rank`** scores each match, so rules that match more of the search words come first.
+
+### Retrieving rules for a bill
+
+After extraction, the server searches for the bill's category plus `bill`, `trip` and `alcohol`, joined with "or". It logs each rule found, the words that matched and the rank:
+
+```
+rules claim_id=1 search=['hotel', 'bill', 'trip', 'alcohol'] retrieved=[11 (bill, rank 0.019), 2 (alcohol, rank 0.015), 5 (hotel, rank 0.015), 6 (hotel, rank 0.015), 9 (bill, rank 0.015), 10 (bill, rank 0.015), 12 (trip, rank 0.015)] added_by_safety_net=[]
+```
+
+**Safety net.** A rule that search missed would otherwise go unchecked, and the claim could be wrongly approved. The code therefore lists the rules each category must be checked against, adds any that search missed, and logs them under `added_by_safety_net`. With the current rule texts, search finds them all and the list is empty. Rule 11 (duplicates) is checked before the bill is saved and does not depend on search.
+
+An automated test compares the narrowed engine with the full one on 6,480 combinations of bill details at all three grades. Every decision is the same.
+
+### Compared with plain keyword lookup
+
+| | `rule_text ILIKE '%word%'` | Full-text search |
+|---|---|---|
+| Word forms | "reimburse" finds "reimbursement", but "reimbursed" finds nothing | "reimburse", "reimbursed" and "reimbursement" all become `reimburs` and find Rule 2 |
+| Order of results | None | By relevance. "hotel approval" puts Rule 6 first because it has both words, then Rules 5 and 12. |
+| Large tables | Reads every rule | Reads only matching rules, through the GIN index |
+
+It does not know synonyms: "taxi" does not find the cab rules.
+
+### When the index is used
+
+```sql
+EXPLAIN (ANALYZE, BUFFERS)
+SELECT rule_number, ts_rank(search_vector, query) AS rank
+FROM policy_rules, to_tsquery('english', 'hotel | approval') AS query
+WHERE search_vector @@ query
+ORDER BY rank DESC, rule_number;
+```
+
+The 12 real rules were padded with made-up ones on a separate copy of the database. All runs return the same 3 rules.
+
+| Rules | Plan PostgreSQL chose | Pages read | Time |
+|---:|---|---:|---:|
+| 12 | Full scan | 1 | 0.03 ms |
+| 500 | Full scan | 16 | 0.16 ms |
+| 500, full scan disabled | GIN index | 6 | 0.04 ms |
+| 1,000 | GIN index | 6 | 0.03 ms |
+| 5,000 | GIN index | 6 | 0.03 ms |
+| 5,000, index disabled | Full scan | 157 | 1.5 ms |
+
+**At 12 rules the index makes no difference.** The table fits in one page, so PostgreSQL ignores the index. The same is true of the retrieval step: checking 12 rules in Python is already instant, and the search adds a small query.
+
+**At 500 rules the index helps but is not chosen by default.** It reads 6 pages instead of 16, but PostgreSQL estimates the two costs as almost equal (22.31 and 23.10) and picks the scan. In this test it had switched to the index by 1,000 rules. From there the scan keeps growing with the table while the index search stays at 6 pages.
+
+**5,000 rules, with the index:**
+
+```
+ Sort  (cost=38.99..39.00 rows=5 width=8) (actual time=0.018..0.019 rows=3 loops=1)
+   Sort Key: (ts_rank(policy_rules.search_vector, '''hotel'' | ''approv'''::tsquery)) DESC, policy_rules.rule_number
+   Sort Method: quicksort  Memory: 25kB
+   Buffers: shared hit=6
+   ->  Bitmap Heap Scan on policy_rules  (cost=21.54..38.93 rows=5 width=8) (actual time=0.012..0.014 rows=3 loops=1)
+         Recheck Cond: (search_vector @@ '''hotel'' | ''approv'''::tsquery)
+         Heap Blocks: exact=1
+         Buffers: shared hit=6
+         ->  Bitmap Index Scan on idx_policy_rules_search  (cost=0.00..21.53 rows=5 width=0) (actual time=0.008..0.008 rows=3 loops=1)
+               Index Cond: (search_vector @@ '''hotel'' | ''approv'''::tsquery)
+               Buffers: shared hit=5
+ Planning:
+   Buffers: shared hit=1
+ Planning Time: 0.067 ms
+ Execution Time: 0.033 ms
+```
+
+**5,000 rules, index disabled** (`SET enable_bitmapscan = off`):
+
+```
+ Sort  (cost=219.57..219.58 rows=5 width=8) (actual time=1.471..1.472 rows=3 loops=1)
+   Sort Key: (ts_rank(policy_rules.search_vector, '''hotel'' | ''approv'''::tsquery)) DESC, policy_rules.rule_number
+   Sort Method: quicksort  Memory: 25kB
+   Buffers: shared hit=157
+   ->  Seq Scan on policy_rules  (cost=0.00..219.51 rows=5 width=8) (actual time=0.012..1.466 rows=3 loops=1)
+         Filter: (search_vector @@ '''hotel'' | ''approv'''::tsquery)
+         Rows Removed by Filter: 4997
+         Buffers: shared hit=157
+ Planning:
+   Buffers: shared hit=1
+ Planning Time: 0.195 ms
+ Execution Time: 1.483 ms
+```
 
 ## Partitioning claims_history at 50 million rows
 

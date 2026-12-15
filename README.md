@@ -8,7 +8,7 @@ ClaimGuard AI reads an expense bill, checks it against a 12-rule reimbursement p
 |---|---|
 | **Sealed test accuracy** | **28/30 (93.3%)**, decision and rule both correct |
 | **Rules on the dev set** (LLM not used) | 69/70, against 65/70 for a baseline that checks each claim alone |
-| **Automated tests** | 72, all passing |
+| **Automated tests** | 93, all passing |
 
 ## How it works
 

@@ -21,7 +21,8 @@ flowchart TD
   D -->|no| I[Insert the bill]
   U --> T[SQL window totals]
   I --> T
-  T --> R[Rule engine]
+  T --> F[Full-text search finds<br/>the rules for this bill]
+  F --> R[Rule engine]
   R --> S[(Save decision in PostgreSQL)]
   S --> O[Decision, rule, reason]
 ```
@@ -33,12 +34,15 @@ Everything runs in one FastAPI application, [backend/main.py](../backend/main.py
 | Part | Code | Responsibility |
 |---|---|---|
 | Extraction | `extract_fields`, `ExtractedFields` | Calls the LLM, cleans its output, drops invented identifiers |
-| Rule engine | `evaluate` | Pure function: fields, grade, limits and totals in, verdict out |
+| Rule retrieval | `retrieve_rules` | Finds the rules relevant to a bill with full-text search, adds any required rule it missed, logs both |
+| Rule engine | `evaluate` | Pure function: fields, grade, limits, totals and rules to check in, verdict out |
 | Claim processing | `decide_and_store` | Duplicates, resubmissions, totals and saving, in one transaction |
 | Database | PostgreSQL 16 through psycopg2 | Parameterized SQL only, no ORM, pooled connections |
 | LLM | `openai/gpt-oss-120b` on Groq | Called through the `openai` client in JSON mode at temperature 0 |
 
 Grade limits come from the `policy_rules` table on every claim, so a limit can be changed without changing code. Rule titles shown in reasons come from `policy.md`, read at startup. The 30-day bill age and the allowed train classes are constants in the code.
+
+Retrieval only narrows what the engine checks. A search miss cannot skip a required rule. See [data_model.md](data_model.md#full-text-search-on-policy_rules).
 
 ## Rule order
 

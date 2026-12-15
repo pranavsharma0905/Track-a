@@ -106,7 +106,7 @@ The sealed score is reported as it stands, 28/30. Loading the dev claims first w
 
 ## Automated tests
 
-`pytest tests/ -v` runs 72 tests covering all 12 rules, all endpoints and the role features, with the LLM faked. All pass.
+`pytest tests/ -v` runs 93 tests covering all 12 rules, all endpoints, policy search and the role features, with the LLM faked. All pass.
 
 ## Still to do
 

@@ -21,7 +21,8 @@ Decisions are recommendations. Under the policy, a finance reviewer confirms the
 - **Approval references are not verified.** Any reference stated on the bill is accepted.
 - **Unknown train class is approved,** with a note in the reason.
 - **Claim history is not used.** Duplicates and caps look only at claims checked by this system, not at the 50,000 rows in `claims_history`.
-- **A new kind of rule needs a code change.** Only the numeric limits can be changed in the database.
+- **A new kind of rule needs a code change.** Only the numeric limits can be changed in the database. Full-text search would find a newly added rule, but the engine would have no check for it.
+- **Policy search does not know synonyms.** "Taxi" does not find the cab rules.
 - **The policy text does not mention resubmission.** Rule 11 rejects any bill already submitted, while the system lets an employee complete a `needs_more_info` claim.
 
 ## Operation

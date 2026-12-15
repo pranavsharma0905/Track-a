@@ -225,6 +225,12 @@ class ExtractedFields(BaseModel):
         return value is True
 
 
+class RetrievedRule(BaseModel):
+    rule_number: int
+    title: Optional[str] = None
+    matched: list[str]  # search words found in the rule; empty if the safety net added it
+
+
 class ClaimResponse(BaseModel):
     claim_id: Optional[int] = None  # None when the bill could not be stored
     decision: Decision
@@ -232,6 +238,7 @@ class ClaimResponse(BaseModel):
     reason: str
     extracted_fields: ExtractedFields
     daily_total: Optional[float] = None
+    retrieved_rules: list[RetrievedRule] = []  # empty when the claim stopped before retrieval
 
 
 class ReviewRequest(BaseModel):
@@ -359,47 +366,53 @@ def evaluate(
     daily_total: Decimal,
     monthly_total: Decimal,
     submitted_on: date,
+    rules: Optional[set[int]] = None,
 ) -> Verdict:
     """Return the first rule that fails, or approve. Rule 11 is enforced at insert.
 
     Order: outright violations, then missing GST, then caps, then requests for
     more information. GST comes before the caps because the labelled dev claims
     cite Rule 9 when a bill both lacks GST and exceeds a cap.
+
+    rules limits the check to those rule numbers. None checks every rule.
     """
+    def active(number: int) -> bool:
+        return rules is None or number in rules
+
     # --- Outright violations ---
     age = (submitted_on - bill.date).days
-    if age > MAX_BILL_AGE_DAYS:
+    if active(10) and age > MAX_BILL_AGE_DAYS:
         return Verdict("reject", 10, f"Bill was {age} days old when submitted; the limit is {MAX_BILL_AGE_DAYS} days.")
 
-    if bill.alcohol_items:
+    if active(2) and bill.alcohol_items:
         return Verdict("reject", 2, f"Bill includes alcohol: {', '.join(bill.alcohol_items)}.")
 
-    cab_restricted = bill.category == "cab" and grade != "L3" and not bill.is_airport_trip
+    cab_restricted = active(3) and bill.category == "cab" and grade != "L3" and not bill.is_airport_trip
     if cab_restricted and bill.trip_time:
         # "After 9 PM" is taken to run through the night, until 5 AM.
         if time(5) <= bill.trip_time <= time(21):
             return Verdict("reject", 3, f"Cab at {bill.trip_time:%H:%M} is neither after 9 PM "
                                         f"nor an airport trip, as {grade} requires.")
 
-    if bill.category == "train" and bill.train_class:
+    if active(7) and bill.category == "train" and bill.train_class:
         allowed = TRAIN_CLASS_ALLOWED[grade]
         if TRAIN_CLASS_RANK[bill.train_class] > TRAIN_CLASS_RANK[allowed]:
             return Verdict("reject", 7, f"Train class {bill.train_class} is above the {grade} "
                                         f"maximum of {allowed}.")
 
     # --- GST ---
-    if bill.amount > limits[9] and not bill.gst_number:
+    if active(9) and bill.amount > limits[9] and not bill.gst_number:
         return Verdict("needs_more_info", 9, f"Bill of ₹{bill.amount} is above ₹{limits[9]} and has "
                                              "no valid GST number.")
 
     # --- Caps ---
-    if bill.category == "meal" and daily_total > limits[1]:
+    if active(1) and bill.category == "meal" and daily_total > limits[1]:
         return Verdict("reject", 1, f"Meal claims for {bill.date} total ₹{daily_total}, above the "
                                     f"{grade} daily cap of ₹{limits[1]}.")
-    if bill.category == "cab" and daily_total > limits[4]:
+    if active(4) and bill.category == "cab" and daily_total > limits[4]:
         return Verdict("reject", 4, f"Cab claims for {bill.date} total ₹{daily_total}, above the "
                                     f"{grade} daily cap of ₹{limits[4]}.")
-    if bill.category == "health" and monthly_total > limits[8]:
+    if active(8) and bill.category == "health" and monthly_total > limits[8]:
         return Verdict("reject", 8, f"Health claims for {bill.date:%B %Y} total ₹{monthly_total}, "
                                     f"above the {grade} monthly cap of ₹{limits[8]}.")
 
@@ -410,9 +423,10 @@ def evaluate(
     if bill.category == "hotel" and not bill.approval_reference:
         nights = bill.hotel_nights or max((trip_days or 1) - 1, 1)
         per_night = (bill.amount / nights).quantize(Decimal("0.01"))
-        if per_night > limits[5]:
+        hotel_rule = 5 if grade == "L3" else 6  # Rule 6 (ask for approval) covers L1/L2 only
+        if active(hotel_rule) and per_night > limits[5]:
             detail = f"Hotel rate of ₹{per_night} per night is above the {grade} cap of ₹{limits[5]}"
-            if grade == "L3":  # Rule 6 (ask for approval) covers L1/L2 only
+            if hotel_rule == 5:
                 return Verdict("reject", 5, f"{detail}.")
             return Verdict("needs_more_info", 6, f"{detail}; a prior approval reference is needed.")
 
@@ -421,7 +435,7 @@ def evaluate(
         return Verdict("needs_more_info", 3, f"{grade} cab claims must be after 9 PM or for an airport "
                                              "trip; the bill shows neither a time nor an airport trip.")
 
-    if trip_days and trip_days > limits[12] and not bill.approval_reference:
+    if active(12) and trip_days and trip_days > limits[12] and not bill.approval_reference:
         return Verdict("needs_more_info", 12, f"Trip of {trip_days} days is above the {grade} limit of "
                                               f"{limits[12]:.0f} days; an approval reference is needed.")
 
@@ -515,6 +529,42 @@ def load_limits(cur, grade: str) -> dict[int, Optional[Decimal]]:
     return limits
 
 
+# Words searched for on every bill, together with its category.
+GENERAL_TERMS = ["bill", "trip", "alcohol"]
+
+# Rules that must be checked whatever the search finds, so that a search miss can
+# never approve a claim. Rule 11 is missing because it is checked before saving.
+GENERAL_RULES = {2, 9, 10, 12}
+CATEGORY_RULES = {"meal": {1}, "cab": {3, 4}, "hotel": {5, 6}, "train": {7}, "health": {8}}
+
+RETRIEVE_RULES_SQL = """
+    SELECT rule_number, ts_rank(search_vector, query) AS rank,
+           ARRAY(SELECT term FROM unnest(%(terms)s::text[]) AS term
+                 WHERE search_vector @@ plainto_tsquery('english', term)) AS matched
+    FROM policy_rules, to_tsquery('english', %(query)s) AS query
+    WHERE search_vector @@ query
+    ORDER BY rank DESC, rule_number
+"""
+
+
+def retrieve_rules(cur, bill_id: int, category: str) -> list[RetrievedRule]:
+    """Find the rules relevant to a bill with full-text search, and log why.
+
+    This only narrows what evaluate() checks. It makes no decision.
+    """
+    terms = [category, *GENERAL_TERMS]
+    cur.execute(RETRIEVE_RULES_SQL, {"terms": terms, "query": " | ".join(terms)})
+    found = cur.fetchall()
+    missed = sorted((GENERAL_RULES | CATEGORY_RULES[category]) - {row["rule_number"] for row in found})
+    log.info("rules claim_id=%s search=%s retrieved=[%s] added_by_safety_net=%s", bill_id, terms,
+             ", ".join(f"{row['rule_number']} ({'+'.join(row['matched'])}, rank {row['rank']:.3f})"
+                       for row in found), missed)
+    titles = app.state.rule_titles
+    return ([RetrievedRule(rule_number=row["rule_number"], title=titles.get(row["rule_number"]),
+                           matched=row["matched"]) for row in found]
+            + [RetrievedRule(rule_number=n, title=titles.get(n), matched=[]) for n in missed])
+
+
 def decide_and_store(employee_id: int, bill_text: str, bill: ExtractedFields) -> ClaimResponse:
     today = date.today()
 
@@ -571,15 +621,17 @@ def decide_and_store(employee_id: int, bill_text: str, bill: ExtractedFields) ->
                                  "date": bill.date, "bill_id": bill_id})
         totals = cur.fetchone()
 
+        rules = retrieve_rules(cur, bill_id, bill.category)
         verdict = evaluate(bill, grade, limits, totals["daily_total"], totals["monthly_total"],
-                           submitted_on)
+                           submitted_on, {rule.rule_number for rule in rules})
         reason = (f"{rule_label(verdict.rule_number)}: {verdict.reason}"
                   if verdict.rule_number else verdict.reason)
         cur.execute(SAVE_DECISION_SQL, (bill_id, verdict.decision, verdict.rule_number, reason))
         cur.execute(WRITE_AUDIT_SQL, (previous["decision"] if previous else None, bill_id))
 
     return ClaimResponse(claim_id=bill_id, decision=verdict.decision, rule_number=verdict.rule_number,
-                         reason=reason, extracted_fields=bill, daily_total=totals["daily_total"])
+                         reason=reason, extracted_fields=bill, daily_total=totals["daily_total"],
+                         retrieved_rules=rules)
 
 
 def rule_label(number: int) -> str:
@@ -717,6 +769,27 @@ def with_title(rule: dict) -> dict:
 def list_policies():
     with db_cursor() as cur:
         cur.execute(POLICIES_SQL + " ORDER BY rule_number")
+        return [with_title(rule) for rule in cur.fetchall()]
+
+
+# plainto_tsquery joins words with "and". Using "or" also finds partial matches,
+# and ts_rank puts rules that match more of the words first.
+SEARCH_POLICIES_SQL = """
+    SELECT rule_number, category, rule_text, l1_limit::float AS l1_limit,
+           l2_limit::float AS l2_limit, l3_limit::float AS l3_limit,
+           ts_rank(search_vector, query) AS rank
+    FROM policy_rules,
+         CAST(replace(plainto_tsquery('english', %s)::text, '&', '|') AS tsquery) AS query
+    WHERE search_vector @@ query
+    ORDER BY rank DESC, rule_number
+"""
+
+
+@app.get("/policies/search")
+def search_policies(q: Annotated[str, Query(min_length=1, max_length=200)]):
+    """Rules matching any word in q, most relevant first."""
+    with db_cursor() as cur:
+        cur.execute(SEARCH_POLICIES_SQL, (q.replace("\x00", " "),))
         return [with_title(rule) for rule in cur.fetchall()]
 
 

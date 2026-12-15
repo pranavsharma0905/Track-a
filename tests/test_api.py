@@ -27,6 +27,7 @@ def test_check_claim(submit):
     result = submit(1)
     assert set(result) == {
         "claim_id", "decision", "rule_number", "reason", "extracted_fields", "daily_total",
+        "retrieved_rules",
     }
     assert (result["decision"], result["rule_number"], result["daily_total"]) == ("approve", None, 300)
     assert result["extracted_fields"]["vendor"] == "Swiggy"
