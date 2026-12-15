@@ -20,7 +20,8 @@ flowchart LR
   L --> V[Validation]
   V --> D[Duplicate check]
   D --> S[SQL daily and monthly totals]
-  S --> R[Python rule engine]
+  S --> F[Full-text search picks<br/>the rules to check]
+  F --> R[Python rule engine]
   R --> O[Decision, rule and reason]
   O --> P[(PostgreSQL and audit log)]
 ```
@@ -29,7 +30,7 @@ flowchart LR
 |---|---|
 | LLM | `openai/gpt-oss-120b`, an open-weight model, on Groq |
 | Backend | Python, FastAPI, Pydantic |
-| Database | PostgreSQL 16, psycopg2, parameterized SQL, no ORM |
+| Database | PostgreSQL 16 with full-text search, psycopg2, parameterized SQL, no ORM |
 | Frontend | One HTML file with Tailwind CSS and Alpine.js, no build step |
 | Tests | pytest and ruff, run by GitHub Actions |
 | Packaging | Docker Compose |
@@ -55,7 +56,7 @@ Every account uses the password `pass123`.
 |---|---|---|
 | `employee1` to `employee7` | Employee | Submit claims and see their own |
 | `reviewer1`, `reviewer2` | Finance Reviewer | See all claims, approve or reject with a reason |
-| `admin1` | Administrator | All of the above for any employee, edit policy limits, read the audit log |
+| `admin1` | Administrator | All of the above for any employee, search the policy rules, edit their limits, read the audit log |
 
 To try it, log in as `employee1` and upload [samples/sample_bill.pdf](samples/sample_bill.pdf). It should be rejected under Rule 2, because the bill includes alcohol.
 
@@ -113,6 +114,8 @@ Caps depend on an employee's other claims, so SQL window functions calculate dai
 | Without index | Sequential scan | 528 | 5.9 ms |
 | With `idx_history_employee_date` | Bitmap index scan | 6 | 0.04 ms |
 
+**Policy search.** PostgreSQL full-text search (`tsvector` with a GIN index) finds the rules relevant to each bill, and the result page shows which were found and why. Any required rule it misses is added back, and the rule engine still makes the decision. At 12 rules this saves no time. In our test PostgreSQL started using the index somewhere between 500 and 1,000 rules.
+
 The full plans, the schema and a partitioning design for 50 million rows are in [docs/data_model.md](docs/data_model.md).
 
 ## Known limitations
@@ -130,7 +133,7 @@ See [docs/limitations.md](docs/limitations.md) for the rest.
 | Document | Contents |
 |---|---|
 | [Architecture](docs/architecture.md) | Request flow, rule order and policy interpretation |
-| [Data model](docs/data_model.md) | Schema, design choices, query plans and partitioning |
+| [Data model](docs/data_model.md) | Schema, design choices, query plans, full-text search and partitioning |
 | [API reference](docs/api_reference.md) | Endpoints with examples |
 | [Evaluation](docs/evaluation.md) | Method, results and error analysis |
 | [Runbook](docs/runbook.md) | Setup, common tasks and troubleshooting |
